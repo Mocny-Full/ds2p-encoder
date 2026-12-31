@@ -21,7 +21,7 @@
     <string name="make_sound">Make sound</string>
     <string name="restore_photo">Restore photo</string>
     <string name="restore_sound">Restore sound</string>
-    <string name="mono">Mono (otherwise the left and right half of the photo play on their side)</string>
+    <string name="mono">Mono. When off, the left half of the photo plays on the left and the right half on the right.</string>
     <string name="keep_photo">Keep the photo in the sound, so that it can be restored. Anyone you send it to can do that too, and see its location data.</string>
     <string name="rate">Sample rate in Hz</string>
 

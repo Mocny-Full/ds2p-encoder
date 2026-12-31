@@ -20,7 +20,7 @@ fun Context.readFile(uri: Uri): PickedFile {
         if (it.moveToFirst()) it.getString(0) else null
     }
     val data = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("no data")
-    return PickedFile(name ?: "file", data)
+    return PickedFile(name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file", data)
 }
 
 fun Context.writeFile(uri: Uri, data: ByteArray) {
