@@ -88,3 +88,7 @@ for name in ("rgb", "alpha", "grey", "palette", "jpeg"):
     file = pictures.PICTURES[name]
     save(f"picture_{name}{ds2p.photo.photo_suffix(file)}", file)
     save(f"picture_{name}.wav", ds2p.sonify(file, keep_photo=False))
+
+for name, mono in (("rgb", False), ("alpha", True), ("grey", False)):
+    save(f"direct_{name}.wav", ds2p.picture_to_sound(pictures.PICTURES[name], mono=mono))
+save("direct_rgb.flac", ds2p.picture_to_sound(pictures.PICTURES["rgb"], flac=True))

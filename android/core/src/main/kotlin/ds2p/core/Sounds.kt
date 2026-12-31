@@ -7,7 +7,7 @@ fun interface SoundDecoder {
 
 /** Converts other sound formats to WAV, and restores the lossless ones. See sounds.py. */
 object Sounds {
-    private const val SOURCE_CHUNK = "ds2o"
+    internal const val SOURCE_CHUNK = "ds2o"
     // Pictures and raw photos that use the same container as M4A.
     private val NOT_SOUND = setOf("heic", "heix", "heim", "heis", "hevc", "mif1", "msf1", "avif", "avis", "crx ")
 

@@ -10,7 +10,7 @@ import kotlin.math.round
 /** Turns a photo into sound (a DNG from its sensor data), and gets the photo back. See photo.py. */
 object PhotoSound {
     const val DEFAULT_RATE = 48000
-    private const val MAX_RATE = 768000
+    internal const val MAX_RATE = 768000
     private const val PHOTO_CHUNK = "ds2p"
     private const val PACKED_CHUNK = "ds2z"
 
@@ -81,8 +81,7 @@ object PhotoSound {
     }
 
     private fun fromPicture(photo: ByteArray, decoder: PictureDecoder?): Source {
-        val picture = (if (Png.isPng(photo)) Png.read(photo) else null) ?: decoder?.decode(photo)
-            ?: throw Ds2pException("this picture cannot be read")
+        val picture = readPicture(photo, decoder)
         val step = picture.channels
         val colours = if (picture.hasAlpha) step - 1 else step
         return Source(listOf(0, 0, picture.height, picture.width)) { y, x ->
@@ -92,6 +91,9 @@ object PhotoSound {
             sum.toFloat() / colours
         }
     }
+
+    internal fun readPicture(photo: ByteArray, decoder: PictureDecoder?): Picture =
+        (if (Png.isPng(photo)) Png.read(photo) else null) ?: decoder?.decode(photo) ?: throw Ds2pException("this picture cannot be read")
 
     private fun isJpeg(file: ByteArray) = file.size > 3 && file.u16(0, true) == 0xFFD8 && file.u8(2) == 0xFF
 

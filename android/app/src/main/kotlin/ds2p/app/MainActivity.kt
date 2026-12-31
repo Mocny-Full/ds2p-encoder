@@ -137,12 +137,14 @@ private fun ConvertTab(model: MainViewModel) {
 
     var mono by rememberSaveable { mutableStateOf(false) }
     var keepPhoto by rememberSaveable { mutableStateOf(true) }
+    var direct by rememberSaveable { mutableStateOf(false) }
     var flac by rememberSaveable { mutableStateOf(false) }
     var rateText by rememberSaveable { mutableStateOf(PhotoSound.DEFAULT_RATE.toString()) }
     val kind = model.kind
     val (description, action) = when (kind) {
         FileKind.SOUND -> R.string.kind_sound to R.string.make_picture
         FileKind.SOUND_WITH_PHOTO -> R.string.kind_sound_with_photo to R.string.restore_photo
+        FileKind.DIRECT_SOUND -> R.string.kind_direct_sound to R.string.rebuild_picture
         FileKind.SOUND_PICTURE -> R.string.kind_sound_picture to R.string.restore_sound
         FileKind.PHOTO -> R.string.kind_photo to R.string.make_sound
         FileKind.OTHER -> R.string.kind_other to null
@@ -150,9 +152,15 @@ private fun ConvertTab(model: MainViewModel) {
     Text(stringResource(description))
     val rate = rateText.toIntOrNull()
     if (kind == FileKind.PHOTO) {
+        if (model.isPicture) {
+            Column {
+                Choice(stringResource(R.string.way_copy), !direct) { direct = false }
+                Choice(stringResource(R.string.way_direct), direct) { direct = true }
+            }
+        }
         SwitchRow(R.string.mono, mono) { mono = it }
         SwitchRow(R.string.flac, flac) { flac = it }
-        SwitchRow(R.string.keep_photo, keepPhoto) { keepPhoto = it }
+        if (!direct || !model.isPicture) SwitchRow(R.string.keep_photo, keepPhoto) { keepPhoto = it }
         OutlinedTextField(
             rateText, { rateText = it.filter(Char::isDigit).take(6) }, Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.rate)) }, isError = rate == null, singleLine = true,
@@ -160,12 +168,12 @@ private fun ConvertTab(model: MainViewModel) {
         )
     }
     if (action != null) {
-        Button({ model.convert(rate ?: PhotoSound.DEFAULT_RATE, mono, keepPhoto, flac) }, enabled = !model.busy && rate != null) {
+        Button({ model.convert(rate ?: PhotoSound.DEFAULT_RATE, mono, keepPhoto, flac, direct) }, enabled = !model.busy && rate != null) {
             Text(stringResource(action))
         }
     }
-    if (kind == FileKind.SOUND_WITH_PHOTO) {
-        OutlinedButton(model::makePicture, enabled = !model.busy) { Text(stringResource(R.string.make_picture)) }
+    if (kind == FileKind.SOUND_WITH_PHOTO || kind == FileKind.DIRECT_SOUND) {
+        OutlinedButton(model::makePicture, enabled = !model.busy) { Text(stringResource(R.string.store_sound)) }
     }
 }
 

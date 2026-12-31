@@ -13,6 +13,7 @@ ds2p decode song.dng copy.wav   # copy.wav is identical to song.wav
 ds2p sonify photo.dng           # turns any photo into photo.wav
 ds2p decode photo.wav copy.dng  # copy.dng is identical to photo.dng
 ds2p sonify photo.jpg           # JPEG and PNG work too; decode gives the same file back
+ds2p sonify --direct photo.jpg  # the sound is the picture: decode rebuilds it from the sound
 ds2p sonify photo.dng photo.flac  # same sound, smaller file; also decodable
 ```
 
@@ -20,6 +21,7 @@ ds2p sonify photo.dng photo.flac  # same sound, smaller file; also decodable
   of 16 (default: about 3:2).
 - `decode --no-verify` decodes a file that was edited or damaged.
 - `sonify --sound-only` leaves the original photo out of the sound.
+- `sonify --direct` rebuilds the picture from the sound itself (JPEG and PNG, see below).
 - `sonify --mono` makes one channel instead of stereo.
 - `sonify --flac` writes FLAC (also implied by an output name ending in .flac).
 - `sonify --rate N` sets the sample rate in Hz (default: 48000).
@@ -27,7 +29,8 @@ ds2p sonify photo.dng photo.flac  # same sound, smaller file; also decodable
 
 From Python: `ds2p.encode(sound_bytes)`, `ds2p.decode(dng_bytes)` (always returns
 WAV), `ds2p.restore_sound(dng_bytes)` (returns the file and its type)
-`ds2p.sonify(photo_bytes, rate=48000)` and `ds2p.restore_photo(wav_bytes)`.
+`ds2p.sonify(photo_bytes, rate=48000)` and `ds2p.restore_photo(wav_bytes)`,
+`ds2p.picture_to_sound(picture_bytes)` and `ds2p.sound_to_picture(wav_bytes)` (`--direct`).
 
 ## Sound formats
 
@@ -91,6 +94,25 @@ chunk that audio players skip. This means that:
 - Anyone you give the WAV to can extract the photo, including its metadata such
   as the GPS position. Use `sonify --sound-only` to leave the photo out.
 - Editing the WAV or converting it (even to FLAC) usually removes the photo.
+- Changes to the sound, such as hidden data, are not in the photo you get back.
+
+### The sound is the picture: `--direct`
+
+`ds2p sonify --direct photo.jpg` puts red, green, blue and transparency of every pixel
+into the sound, one after another, as one 8-bit sample each. No copy of the photo is
+stored: `ds2p decode photo.wav` rebuilds the picture from the sound. So what happens to
+the sound happens to the picture. Add an echo in a sound editor and look at it, or hide
+something in the sound and reveal it from the picture (and the other way round).
+
+- An unchanged sound gives exactly the same pixels, but as a PNG: the original file and
+  its date and place are not in the sound. 16-bit PNGs are reduced to 8 bits per colour.
+- It works for JPEG and PNG, not for DNG.
+- The size of the picture is a comment in the sound. A sound editor has to keep it, and
+  the number of channels. Sounds that got shorter leave the rest of the picture grey.
+- Save as WAV or FLAC with the same sample rate. MP3 is not possible.
+- Hidden data survives only if the sound is not edited and stays an 8-bit file.
+- It lasts three times as long as the sound without `--direct`.
+
 
 ## Hiding files (steganography)
 
