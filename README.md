@@ -11,15 +11,17 @@ pip install .
 ds2p encode song.wav            # writes song.dng
 ds2p decode song.dng copy.wav   # copy.wav is identical to song.wav
 ds2p sonify photo.dng           # turns any DNG photo into photo.wav
+ds2p decode photo.wav copy.dng  # copy.dng is identical to photo.dng
 ```
 
 - `encode --width N` sets the picture width in pixels (default: about 3:2).
-- `decode --no-verify` decodes a picture whose pixels were edited.
+- `decode --no-verify` decodes a file that was edited or damaged.
+- `sonify --sound-only` leaves the original photo out of the WAV.
 - `sonify --rate N` sets the sample rate in Hz (default: 48000).
 - `-f` / `--force` overwrites an existing output file.
 
 From Python: `ds2p.encode(wav_bytes)`, `ds2p.decode(dng_bytes)`
-and `ds2p.sonify(photo_bytes, rate=48000)`.
+`ds2p.sonify(photo_bytes, rate=48000)` and `ds2p.restore_photo(wav_bytes)`.
 
 ## How it works
 
@@ -52,8 +54,14 @@ that hold colour pixels instead of sensor data use the average of the colours.
 A photo has many pixels: 24 megapixels last over 8 minutes at 48 kHz. A higher
 `--rate` makes the sound shorter and higher, a lower one longer and deeper.
 
-This is one way: the WAV cannot be turned back into the photo. For a DNG made
-by `ds2p encode`, use `decode` to get the original sound.
+`ds2p decode photo.wav` gives the original photo file back, byte for byte. The
+photo is not rebuilt from the sound: the DNG travels inside the WAV, in an extra
+chunk that audio players skip. This means that:
+
+- The WAV is larger, by the size of the DNG.
+- Anyone you give the WAV to can extract the photo, including its metadata such
+  as the GPS position. Use `sonify --sound-only` to leave the photo out.
+- Editing the WAV or converting it (e.g. to MP3) usually removes the photo.
 
 ## Tests
 

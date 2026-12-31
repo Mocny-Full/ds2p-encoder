@@ -3,7 +3,7 @@ class Ds2pError(Exception):
 
 
 class ChecksumError(Ds2pError):
-    """The decoded audio is not identical to the WAV that was encoded."""
+    """The decoded file is not identical to the original."""
 
 
 class NoSoundError(Ds2pError):

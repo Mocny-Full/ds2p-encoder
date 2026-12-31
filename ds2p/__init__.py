@@ -2,6 +2,6 @@
 
 from .codec import ChecksumError, decode, encode
 from .errors import Ds2pError
-from .photo import sonify
+from .photo import restore_photo, sonify
 
-__all__ = ["encode", "decode", "sonify", "Ds2pError", "ChecksumError"]
+__all__ = ["encode", "decode", "sonify", "restore_photo", "Ds2pError", "ChecksumError"]

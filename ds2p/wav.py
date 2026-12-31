@@ -18,11 +18,14 @@ class Wav:
     end: int
 
 
-def parse(buf: bytes) -> Wav:
-    if len(buf) < 12 or buf[:4] not in (b"RIFF", b"RF64") or buf[8:12] != b"WAVE":
-        raise Ds2pError("not a WAV file")
+def is_wav(buf: bytes) -> bool:
+    return len(buf) >= 12 and buf[:4] in (b"RIFF", b"RF64") and buf[8:12] == b"WAVE"
 
-    fmt = None
+
+def chunks(buf: bytes):
+    """Yield (id, start, end) of every chunk, cut off at the end of the file."""
+    if not is_wav(buf):
+        raise Ds2pError("not a WAV file")
     data64 = None
     pos = 12
     while pos + 8 <= len(buf):
@@ -30,16 +33,22 @@ def parse(buf: bytes) -> Wav:
         pos += 8
         if chunk == b"ds64" and pos + 16 <= len(buf):
             data64 = struct.unpack_from("<Q", buf, pos + 8)[0]
-        elif chunk == b"fmt ":
-            fmt = buf[pos : pos + size]
+        elif chunk == b"data" and size == 0xFFFFFFFF and data64 is not None:
+            size = data64
+        # Streamed or truncated files may claim more data than they have.
+        yield chunk, pos, min(pos + size, len(buf))
+        pos += size + (size & 1)
+
+
+def parse(buf: bytes) -> Wav:
+    fmt = None
+    for chunk, start, end in chunks(buf):
+        if chunk == b"fmt ":
+            fmt = buf[start:end]
         elif chunk == b"data":
             if fmt is None:
                 raise Ds2pError("WAV has no format chunk before its data")
-            if size == 0xFFFFFFFF and data64 is not None:
-                size = data64
-            # Streamed or truncated files may claim more data than they have.
-            return _describe(fmt, pos, min(size, len(buf) - pos))
-        pos += size + (size & 1)
+            return _describe(fmt, start, end - start)
     raise Ds2pError("WAV has no data chunk")
 
 

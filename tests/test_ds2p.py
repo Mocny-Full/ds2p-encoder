@@ -6,7 +6,7 @@ import pytest
 import rawpy
 import tifffile
 
-from ds2p import ChecksumError, Ds2pError, decode, dng, encode, sonify
+from ds2p import ChecksumError, Ds2pError, decode, dng, encode, restore_photo, sonify
 from ds2p.cli import main
 
 
@@ -118,7 +118,9 @@ def make_photo(pixels, compression=None):
 
 def samples_of(wav):
     assert wav[:4] == b"RIFF" and struct.unpack_from("<I", wav, 4)[0] == len(wav) - 8
-    return np.frombuffer(wav[44:], "<i2").astype(int)
+    assert wav[36:40] == b"data"
+    size = struct.unpack_from("<I", wav, 40)[0]
+    return np.frombuffer(wav[44 : 44 + size], "<i2").astype(int)
 
 
 def expected_sound(pixels):
@@ -158,4 +160,33 @@ def test_sonify_cli(tmp_path, capsys):
     assert main(["decode", str(photo)]) == 1
     assert "sonify" in capsys.readouterr().err
     assert main(["sonify", str(photo)]) == 0
+    assert main(["decode", str(tmp_path / "p.wav")]) == 1  # keeps the existing photo
+    copy = (tmp_path / "p.wav").rename(tmp_path / "copy.wav")
+    assert main(["decode", str(copy)]) == 0
+    assert (tmp_path / "copy.dng").read_bytes() == photo.read_bytes()
+
+    assert main(["sonify", "--sound-only", str(photo)]) == 0
     assert (tmp_path / "p.wav").stat().st_size == 44 + 2 * 256 * 384
+    assert main(["decode", "-f", str(tmp_path / "p.wav")]) == 1
+    assert "no photo" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("extra", [b"", b"x"])  # even and odd file sizes
+def test_photo_roundtrip(extra):
+    pixels = np.random.default_rng(4).integers(0, 65535, (256, 384), np.uint16)
+    photo = make_photo(pixels) + extra
+    wav = sonify(photo)
+    assert len(wav) % 2 == 0
+    assert restore_photo(wav) == photo
+    assert restore_photo(decode(encode(wav))) == photo
+
+
+def test_damaged_photo_is_reported():
+    photo = make_photo(np.zeros((256, 384), np.uint16))
+    wav = bytearray(sonify(photo))
+    wav[-1000] ^= 1
+    with pytest.raises(ChecksumError):
+        restore_photo(bytes(wav))
+    assert len(restore_photo(bytes(wav), verify=False)) == len(photo)
+    with pytest.raises(Ds2pError):
+        restore_photo(bytes(wav[:-5000]))
