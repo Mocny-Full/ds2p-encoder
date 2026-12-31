@@ -1,0 +1,225 @@
+import argparse
+import getpass
+import sys
+from pathlib import Path
+
+from . import steg
+from .codec import ChecksumError, decode, encode
+from .errors import Ds2pError, NoSoundError, PasswordError
+from .flac import is_flac
+from .photo import DEFAULT_RATE, restore_photo, sonify
+from .wav import is_wav
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="ds2p", description="Convert sound to pictures and back."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    enc = commands.add_parser("encode", help="WAV -> DNG")
+    dec = commands.add_parser("decode", help="file made by ds2p -> the original WAV or DNG")
+    son = commands.add_parser("sonify", help="any DNG photo -> WAV or FLAC, one sample per pixel")
+    son.add_argument("--sound-only", action="store_true",
+                     help="leave the photo out of the sound; it cannot be decoded")
+    for sub, suffix in ((enc, ".dng"), (dec, None), (son, ".wav")):
+        sub.add_argument("input", type=Path)
+        sub.add_argument("output", type=Path, nargs="?",
+                         help=f"default: input name with {suffix or '.wav or .dng'}")
+        sub.add_argument("-f", "--force", action="store_true",
+                         help="overwrite an existing output file")
+        sub.set_defaults(suffix=suffix)
+    enc.add_argument("--width", type=int, 
+                     help="picture width in pixels, rounded up to a multiple of 16")
+    dec.add_argument("--no-verify", action="store_true",
+                     help="decode even if the file was edited or damaged")
+    son.add_argument("--rate", type=int, default=DEFAULT_RATE,
+                     help="sample rate in Hz; lower is slower and deeper (default: %(default)s)")
+    son.add_argument("--mono", action="store_true",
+                     help="one channel instead of left and right half of the photo")
+    son.add_argument("--flac", action="store_true",
+                     help="write FLAC, which is smaller (implied by a .flac output name)")
+    _add_steganography(commands)
+    args = parser.parse_args(argv)
+
+    if "run" in args:
+        try:
+            return args.run(args)
+        except FileExistsError as e:
+            print(f"ds2p: {e.filename} already exists (use --force to overwrite)", file=sys.stderr)
+        except (Ds2pError, OSError) as e:
+            print(f"ds2p: {e}", file=sys.stderr)
+        return 1
+
+    output = args.output
+    try:
+        source = args.input.read_bytes()
+        if args.command == "encode":
+            result = encode(source, args.width)
+        elif args.command == "sonify":
+            flac = args.flac or (output is not None and output.suffix.lower() == ".flac")
+            result = sonify(source, args.rate, keep_photo=not args.sound_only,
+                             flac=flac, mono=args.mono)
+            args.suffix = ".flac" if flac else ".wav"
+        elif is_wav(source) or is_flac(source):
+            result = restore_photo(source, verify=not args.no_verify)
+            args.suffix = ".dng"
+        else:
+            result = decode(source, verify=not args.no_verify)
+            args.suffix = ".wav"
+        output = output or args.input.with_suffix(args.suffix)
+        with open(output, "wb" if args.force else "xb") as f:
+            f.write(result)
+    except FileExistsError:
+        print(f"ds2p: {output} already exists (use --force to overwrite)", file=sys.stderr)
+        return 1
+    except ChecksumError as e:
+        print(f"ds2p: {e} (use --no-verify to decode anyway)", file=sys.stderr)
+        return 1
+    except NoSoundError as e:
+        print(f"ds2p: {e} (use 'ds2p sonify' to turn a photo into sound)", file=sys.stderr)
+        return 1
+    except (Ds2pError, OSError) as e:
+        print(f"ds2p: {e}", file=sys.stderr)
+        return 1
+    print(f"{args.input} -> {output} ({len(result):,} bytes)")
+    return 0
+
+
+def _add_steganography(commands):
+    cover_help = "sound or picture: WAV, FLAC, DNG, PNG, JPEG, ..."
+
+    space = commands.add_parser("space", help="show how much can be hidden in a file")
+    space.add_argument("cover", type=Path, help=cover_help)
+    space.add_argument("secret", type=Path, nargs="?", help="check whether this file fits")
+    space.set_defaults(run=_space)
+
+    hide = commands.add_parser("hide", help="hide a sound, picture, text or other file")
+    hide.add_argument("cover", type=Path, help=cover_help)
+    hide.add_argument("secret", type=Path, nargs="?", help="file to hide")
+    hide.add_argument("--text", help="hide this text instead of a file")
+    hide.add_argument("--bits", type=int, choices=steg.MODES,
+                      help="lowest bits to use per sample: more space, but easier to "
+                           "notice (default: as few as possible)")
+    _add_password(hide, "encrypt the secret; asks for a password")
+    hide.add_argument("-o", "--output", type=Path, help="default: <cover>-hidden.<type>")
+    hide.add_argument("-f", "--force", action="store_true",
+                      help="overwrite an existing output file")
+    hide.set_defaults(run=_hide)
+
+    reveal = commands.add_parser("reveal", help="get the hidden file or text back")
+    reveal.add_argument("input", type=Path)
+    reveal.add_argument("output", type=Path, nargs="?",
+                        help="default: original name of the hidden file; text is printed")
+    _add_password(reveal, "ask for the password first (otherwise only if needed)")
+    reveal.add_argument("-f", "--force", action="store_true",
+                        help="overwrite an existing output file")
+    reveal.set_defaults(run=_reveal)
+
+
+def _add_password(command, text):
+    group = command.add_mutually_exclusive_group()
+    # Takes no value: a password on the command line stays in the shell history.
+    group.add_argument("--password", action="store_true", help=text)
+    group.add_argument("--password-file", type=Path, metavar="FILE",
+                       help="read the password from the first line of a file")
+
+
+def _password(args, confirm=False):
+    if args.password_file:
+        try:
+            lines = args.password_file.read_text("utf-8-sig").splitlines()
+        except UnicodeDecodeError as e:
+            raise Ds2pError(f"{args.password_file} is not a text file") from e
+        password = lines[0] if lines else ""
+    elif args.password:
+        password = _ask("Password: ")
+        if confirm and password and _ask("Repeat password: ") != password:
+            raise Ds2pError("the passwords are different")
+    else:
+        return None
+    if not password:
+        raise Ds2pError("the password is empty")
+    return password
+
+
+def _ask(prompt):
+    try:
+        return getpass.getpass(prompt)
+    except EOFError as e:
+        raise Ds2pError("no password was entered") from e
+
+
+def _size(count):
+    for unit in ("bytes", "KB", "MB"):
+        if count < 1000:
+            break
+        count /= 1000
+    else:
+        unit = "GB"
+    return f"{count:.0f} {unit}" if unit == "bytes" else f"{count:.1f} {unit}"
+
+
+def _space(args):
+    room = steg.space(args.cover.read_bytes())
+    needed = None
+    if args.secret:
+        needed = len(steg.pack(args.secret.read_bytes(), args.secret.name)[1])
+        print(f"{args.secret} needs {_size(needed)} (compressed)")
+    print(f"Space in {args.cover}:")
+    for bits, size in room.items():
+        seconds = size / (44100 * 4)
+        line = f"  {bits}-bit mode: {_size(size):>10}  = {seconds:,.1f} s of CD-quality sound"
+        if needed is not None:
+            line += "  -> fits" if needed <= size else "  -> too small"
+        print(line)
+    return 0
+
+
+def _hide(args):
+    if (args.text is None) == (args.secret is None):
+        raise Ds2pError("give either a file to hide or --text")
+    if args.text is not None:
+        secret, name = args.text.encode(), ""
+    else:
+        secret, name = args.secret.read_bytes(), args.secret.name
+    cover = args.cover.read_bytes()
+    result = steg.hide(cover, secret, name, args.bits, _password(args, confirm=True))
+    output = args.output or args.cover.with_name(f"{args.cover.stem}-hidden{result.suffix}")
+    if output.suffix.lower() != result.suffix:
+        raise Ds2pError(f"the output for this cover must be a {result.suffix} file")
+    _write(output, result.data, args.force)
+    print(f"{output}: {_size(result.used)} hidden in {result.bits}-bit mode, "
+          f"{result.used / result.space:.1%} of {_size(result.space)}"
+          + (", encrypted" if args.password or args.password_file else ""))
+    return 0
+
+
+def _reveal(args):
+    source = args.input.read_bytes()
+    password = _password(args)
+    try:
+        secret = steg.reveal(source, password)
+    except PasswordError:
+        if password is not None or not sys.stdin.isatty():
+            raise
+        secret = steg.reveal(source, _ask("Password: "))
+    output = args.output
+    if output is None:
+        if not secret.name:
+            text = secret.data.decode(errors="replace")
+            # Hidden text may come from anyone: keep it from controlling the terminal.
+            print("".join(c if c.isprintable() or c in "\n\t" else "\ufffd" for c in text))
+            return 0
+        # The same goes for the name, which must not lead to another folder.
+        name = secret.name.replace("\\", "/").rsplit("/", 1)[-1]
+        if name in ("", ".", "..") or not name.isprintable() or ":" in name:
+            raise Ds2pError("the hidden file has an unsafe name; give an output name")
+        output = args.input.with_name(name)
+    _write(output, secret.data, args.force)
+    print(f"{args.input} -> {output} ({len(secret.data):,} bytes)")
+    return 0
+
+
+def _write(path, data, force):
+    with open(path, "wb" if force else "xb") as f:
+        f.write(data)
