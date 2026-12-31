@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class) // PrimaryTabRow
 @Composable
 private fun App(model: MainViewModel) {
     Column(Modifier.safeDrawingPadding().imePadding()) {
@@ -239,7 +241,7 @@ private fun SwitchRow(@StringRes title: Int, checked: Boolean, onChange: (Boolea
 @Composable
 private fun Choice(title: String, selected: Boolean, enabled: Boolean = true, onSelect: () -> Unit) {
     Row(
-        Modifier.selectable(selected, enabled, Role.RadioButton, onSelect).padding(vertical = 8.dp).padding(end = 24.dp),
+        Modifier.selectable(selected, enabled, Role.RadioButton, onClick = onSelect).padding(vertical = 8.dp).padding(end = 24.dp),
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
     ) {
         RadioButton(selected, null, enabled = enabled)
