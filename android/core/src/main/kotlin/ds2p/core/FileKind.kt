@@ -5,7 +5,7 @@ enum class FileKind {
     SOUND, // can become a picture
     SOUND_WITH_PHOTO, // made from a photo, which can be restored
     SOUND_PICTURE, // a DNG made from a sound, which can be restored
-    PHOTO, // any other DNG, which can become a sound
+    PHOTO, // any other DNG, a JPEG or a PNG, which can become a sound
     OTHER;
 
     companion object {
@@ -13,6 +13,7 @@ enum class FileKind {
             when {
                 PhotoSound.hasPhoto(file) -> SOUND_WITH_PHOTO
                 Sounds.isSound(file) -> SOUND
+                PhotoSound.isPicture(file) -> PHOTO
                 !Tiff.isTiff(file) -> OTHER
                 else -> Tiff(file).let {
                     when {

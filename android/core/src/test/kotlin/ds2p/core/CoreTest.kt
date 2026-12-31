@@ -91,12 +91,16 @@ class CoreTest {
         for (name in photos) for (mono in listOf(false, true)) {
             val expected = resource("$name.${if (mono) "mono" else "stereo"}.wav")
             val actual = PhotoSound.sonify(resource("$name.dng"), if (mono) 22050 else 48000, keepPhoto = false, mono = mono)
-            assertArrayEquals(name, expected.copyOf(44), actual.copyOf(44))
-            assertEquals(name, expected.size, actual.size)
-            for (i in 44 until expected.size step 2) {
-                val difference = expected.u16(i).toShort() - actual.u16(i).toShort()
-                assertTrue("$name $i $difference", abs(difference) <= 1) // rounding
-            }
+            assertSameSound(name, expected, actual)
+        }
+    }
+
+    private fun assertSameSound(name: String, expected: ByteArray, actual: ByteArray) {
+        assertArrayEquals(name, expected.copyOf(44), actual.copyOf(44))
+        assertEquals(name, expected.size, actual.size)
+        for (i in 44 until expected.size step 2) {
+            val difference = expected.u16(i).toShort() - actual.u16(i).toShort()
+            assertTrue("$name $i $difference", abs(difference) <= 1) // rounding
         }
     }
 
@@ -188,10 +192,10 @@ class CoreTest {
         val kinds = mapOf(
             "pcm16.wav" to FileKind.SOUND, "pcm16.dng" to FileKind.SOUND_PICTURE, "photo_jpeg.dng" to FileKind.PHOTO,
             "photo_jpeg.full.wav" to FileKind.SOUND_WITH_PHOTO, "photo_plain.full.flac" to FileKind.SOUND_WITH_PHOTO,
-            "hidden1.png" to FileKind.OTHER,
+            "hidden1.png" to FileKind.PHOTO,
         )
         for ((name, kind) in kinds) assertEquals(name, kind, FileKind.of(resource(name)))
-        assertEquals(FileKind.OTHER, FileKind.of(ByteArray(0)))
+        for (other in listOf("", "text", "%PDF-1.7")) assertEquals(FileKind.OTHER, FileKind.of(other.toByteArray()))
     }
 
     @Test
@@ -208,6 +212,30 @@ class CoreTest {
 
     private val aiffs = listOf("8", "16", "24", "32", "sowt", "float", "truncated").map { "aiff_$it" }
     private val flacs = listOf("PCM_S8_1", "PCM_16_2", "PCM_24_2", "PCM_16_6").map { "flac_$it" }
+
+    @Test
+    fun picturesSoundLikeInPython() {
+        for (name in listOf("rgb", "alpha", "grey")) {
+            val picture = resource("picture_$name.png")
+            assertEquals(FileKind.PHOTO, FileKind.of(picture))
+            assertSameSound(name, resource("picture_$name.wav"), PhotoSound.sonify(picture, keepPhoto = false))
+            val sound = PhotoSound.sonify(picture)
+            save("sonify-picture_$name.wav", sound)
+            assertArrayEquals(picture, PhotoSound.restore(sound))
+            assertEquals(".png", PhotoSound.suffix(picture))
+        }
+        // Other kinds need the platform.
+        val rgb = Png.read(resource("picture_rgb.png"))!!
+        for (name in listOf("picture_jpeg.jpg", "picture_palette.png")) {
+            val picture = resource(name)
+            assertEquals(FileKind.PHOTO, FileKind.of(picture))
+            assertThrows(Ds2pException::class.java) { PhotoSound.sonify(picture) }
+            val sound = PhotoSound.sonify(picture, flac = true, decoder = { rgb })
+            assertArrayEquals(picture, PhotoSound.restore(sound))
+        }
+        assertEquals(".jpg", PhotoSound.suffix(resource("picture_jpeg.jpg")))
+        assertEquals(".dng", PhotoSound.suffix(resource("photo_jpeg.dng")))
+    }
 
     @Test
     fun showsPreviews() {

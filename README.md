@@ -10,8 +10,9 @@ pip install .
 
 ds2p encode song.wav            # writes song.dng
 ds2p decode song.dng copy.wav   # copy.wav is identical to song.wav
-ds2p sonify photo.dng           # turns any DNG photo into photo.wav
+ds2p sonify photo.dng           # turns any photo into photo.wav
 ds2p decode photo.wav copy.dng  # copy.dng is identical to photo.dng
+ds2p sonify photo.jpg           # JPEG and PNG work too; decode gives the same file back
 ds2p sonify photo.dng photo.flac  # same sound, smaller file; also decodable
 ```
 
@@ -78,8 +79,11 @@ that hold colour pixels instead of sensor data use the average of the colours.
 A photo has many pixels: 24 megapixels last over 4 minutes at 48 kHz. A higher
 `--rate` makes the sound shorter and higher, a lower one longer and deeper.
 
+JPEG and PNG have no sensor data, so their finished picture is used: the average of
+red, green and blue, turned upright. Transparency is ignored.
+
 `ds2p decode photo.wav` gives the original photo file back, byte for byte. The
-photo is not rebuilt from the sound: the DNG travels inside the WAV, in an extra
+photo is not rebuilt from the sound: the file travels inside the WAV, in an extra
 chunk that audio players skip. This means that:
 
 - The WAV is larger, by the size of the DNG (which is packed if that helps).
