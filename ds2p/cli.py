@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .codec import ChecksumError, decode, encode
 from .errors import Ds2pError, NoSoundError
-from .photo import DEFAULT_RATE, restore_photo, sonify
+from .photo import DEFAULT_RATE, is_flac, restore_photo, sonify
 from .wav import is_wav
 
 
@@ -15,9 +15,9 @@ def main(argv=None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     enc = commands.add_parser("encode", help="WAV -> DNG")
     dec = commands.add_parser("decode", help="file made by ds2p -> the original WAV or DNG")
-    son = commands.add_parser("sonify", help="any DNG photo -> WAV, one sample per pixel")
+    son = commands.add_parser("sonify", help="any DNG photo -> WAV or FLAC, one sample per pixel")
     son.add_argument("--sound-only", action="store_true",
-                     help="leave the photo out of the WAV; it cannot be decoded")
+                     help="leave the photo out of the sound; it cannot be decoded")
     for sub, suffix in ((enc, ".dng"), (dec, None), (son, ".wav")):
         sub.add_argument("input", type=Path)
         sub.add_argument("output", type=Path, nargs="?",
@@ -25,11 +25,14 @@ def main(argv=None) -> int:
         sub.add_argument("-f", "--force", action="store_true",
                          help="overwrite an existing output file")
         sub.set_defaults(suffix=suffix)
-    enc.add_argument("--width", type=int, help="picture width in pixels")
+    enc.add_argument("--width", type=int, 
+                     help="picture width in pixels, rounded up to a multiple of 16")
     dec.add_argument("--no-verify", action="store_true",
                      help="decode even if the file was edited or damaged")
     son.add_argument("--rate", type=int, default=DEFAULT_RATE,
                      help="sample rate in Hz; lower is slower and deeper (default: %(default)s)")
+    son.add_argument("--flac", action="store_true",
+                     help="write FLAC, which is smaller (implied by a .flac output name)")
     args = parser.parse_args(argv)
 
     output = args.output
@@ -38,8 +41,10 @@ def main(argv=None) -> int:
         if args.command == "encode":
             result = encode(source, args.width)
         elif args.command == "sonify":
-            result = sonify(source, args.rate, keep_photo=not args.sound_only)
-        elif is_wav(source):
+            flac = args.flac or (output is not None and output.suffix.lower() == ".flac")
+            result = sonify(source, args.rate, keep_photo=not args.sound_only, flac=flac)
+            args.suffix = ".flac" if flac else ".wav"
+        elif is_wav(source) or is_flac(source):
             result = restore_photo(source, verify=not args.no_verify)
             args.suffix = ".dng"
         else:

@@ -1,9 +1,11 @@
 import io
 import struct
+from pathlib import Path
 
 import numpy as np
 import pytest
 import rawpy
+import soundfile
 import tifffile
 
 from ds2p import ChecksumError, Ds2pError, decode, dng, encode, restore_photo, sonify
@@ -56,7 +58,7 @@ def test_float_brightness_follows_waveform():
 
 
 def test_edited_picture():
-    picture = bytearray(encode(make_wav(noise(200_000))))
+    picture = bytearray(encode(make_wav(noise(200_000))))  # noise: not compressed
     picture[-150_000] ^= 1
     with pytest.raises(ChecksumError):
         decode(bytes(picture))
@@ -182,7 +184,13 @@ def test_photo_roundtrip(extra):
 
 
 def test_damaged_photo_is_reported():
-    photo = make_photo(np.zeros((256, 384), np.uint16))
+    packed = bytearray(sonify(make_photo(np.zeros((256, 384), np.uint16))))
+    packed[-100] ^= 1
+    with pytest.raises(Ds2pError):
+        restore_photo(bytes(packed))
+
+    pixels = np.random.default_rng(7).integers(0, 65536, (256, 384), np.uint16)
+    photo = make_photo(pixels) + noise(100_000)  # not compressible
     wav = bytearray(sonify(photo))
     wav[-1000] ^= 1
     with pytest.raises(ChecksumError):
@@ -190,3 +198,80 @@ def test_damaged_photo_is_reported():
     assert len(restore_photo(bytes(wav), verify=False)) == len(photo)
     with pytest.raises(Ds2pError):
         restore_photo(bytes(wav[:-5000]))
+
+
+def tone(frames, channels=1, width=2):
+    """A quiet sine with noise; returns little-endian integer samples."""
+    top = 1 << (8 * width - 1)
+    t = np.arange(frames * channels) // channels
+    x = np.sin(t * 0.02) * 0.2 + np.random.default_rng(5).normal(0, 1e-3, len(t))
+    x = (x * top).astype("<i4")
+    if width == 1:
+        return (x + 128).astype(np.uint8).tobytes()
+    return x.view(np.uint8).reshape(-1, 4)[:, :width].tobytes()
+
+
+@pytest.mark.parametrize("width,limit", [(1, 0.6), (2, 0.65), (3, 0.85)])
+@pytest.mark.parametrize("picture_width", [None, 1001, 4000])
+def test_pictures_are_compressed(width, limit, picture_width):
+    original = make_wav(tone(200_000, 2, width), channels=2, width=width)
+    picture = encode(original, picture_width)
+    assert len(picture) < limit * len(original)
+    assert decode(picture) == original
+    with rawpy.imread(io.BytesIO(picture)) as raw:
+        assert np.array_equal(raw.raw_image_visible, dng.read(picture)[0])
+
+
+def test_damaged_compressed_picture():
+    picture = encode(make_wav(tone(200_000)))
+    for at in range(30_000, len(picture), 9_001):
+        damaged = bytearray(picture)
+        damaged[at] ^= 0x55
+        with pytest.raises(Ds2pError):
+            decode(bytes(damaged))
+    with pytest.raises(Ds2pError):
+        decode(picture[:-1])
+
+
+@pytest.mark.parametrize("width", [1, 3])
+def test_version_1_pictures_still_decode(width):
+    picture = Path(__file__).parent / "data" / f"v1_{width * 8}bit.dng"
+    assert decode(picture.read_bytes()) == make_wav(noise(500 * width), width=width)
+
+
+def smooth_photo():
+    y, x = np.mgrid[:512, :512]
+    grain = np.random.default_rng(6).normal(0, 20, x.shape)
+    return make_photo((9000 + 5000 * np.sin(x / 40) * np.cos(y / 60) + grain).astype(np.uint16))
+
+
+def test_flac_holds_same_sound_and_photo():
+    photo = smooth_photo()
+    wav, flac = sonify(photo), sonify(photo, flac=True)
+    assert len(flac) < 0.8 * len(wav)
+    sound, rate = soundfile.read(io.BytesIO(flac), dtype="int16")
+    assert rate == 48000 and np.array_equal(sound, samples_of(wav))
+    assert restore_photo(flac) == restore_photo(wav) == photo
+    for cut in (6, 50, 5000):
+        with pytest.raises(Ds2pError):
+            restore_photo(flac[:cut])
+
+
+def test_photo_larger_than_one_flac_block():
+    photo = make_photo(np.zeros((256, 384), np.uint16)) + noise(1 << 25)
+    assert restore_photo(sonify(photo, flac=True)) == photo
+
+
+def test_uncompressed_photo_is_packed():
+    photo = smooth_photo()
+    assert len(sonify(photo)) - len(sonify(photo, keep_photo=False)) < 0.95 * len(photo)
+
+
+def test_flac_cli(tmp_path):
+    photo = tmp_path / "p.dng"
+    photo.write_bytes(smooth_photo())
+    assert main(["sonify", "--flac", str(photo)]) == 0
+    assert main(["sonify", str(photo), str(tmp_path / "q.flac")]) == 0
+    assert (tmp_path / "p.flac").read_bytes() == (tmp_path / "q.flac").read_bytes()
+    assert main(["decode", str(tmp_path / "q.flac")]) == 0
+    assert (tmp_path / "q.dng").read_bytes() == photo.read_bytes()

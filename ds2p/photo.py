@@ -2,12 +2,13 @@
 
 The sound alone cannot restore the photo file: its compression, colour data and
 metadata are not in the samples. The original file therefore travels in an extra
-chunk of the WAV, which audio players skip.
+chunk of the WAV or FLAC, which audio players skip.
 """
 
 import hashlib
 import io
 import struct
+import zlib
 from typing import Optional
 
 import numpy as np
@@ -17,30 +18,66 @@ from .errors import ChecksumError, Ds2pError
 
 DEFAULT_RATE = 48000
 MAX_RATE = 768000
-PHOTO_CHUNK = b"ds2p"  # SHA-256 of the photo file, then the file itself
+# Both start with the SHA-256 of the photo file, followed by the file itself.
+PHOTO_CHUNK = b"ds2p"  # as is
+PACKED_CHUNK = b"ds2z"  # compressed with zlib
+FLAC_APPLICATION = 2
+FLAC_BLOCK_MAX = (1 << 24) - 1
 
 
-def sonify(photo: bytes, rate: int = DEFAULT_RATE, keep_photo: bool = True) -> bytes:
-    """Convert a raw photo to a mono 16-bit WAV, one sample per pixel.
+def sonify(
+    photo: bytes, rate: int = DEFAULT_RATE, keep_photo: bool = True, flac: bool = False
+) -> bytes:
+    """Convert a raw photo to a mono 16-bit WAV or FLAC, one sample per pixel.
 
-    The WAV also carries the photo itself for `restore_photo`, unless
+    The sound also carries the photo itself for `restore_photo`, unless
     `keep_photo` is false.
     """
     if not 1 <= rate <= MAX_RATE:
         raise Ds2pError(f"sample rate must be between 1 and {MAX_RATE}")
     samples = _normalise(_sensor_pixels(photo))
-    return _wav(samples, rate, photo if keep_photo else None)
+    extra = _pack_photo(photo) if keep_photo else None
+    return (_flac if flac else _wav)(samples, rate, extra)
 
 
-def restore_photo(wav_bytes: bytes, verify: bool = True) -> bytes:
-    """Return the original photo file from a WAV made by `sonify`."""
-    for chunk, start, end in wav.chunks(wav_bytes):
-        if chunk == PHOTO_CHUNK:
-            checksum, photo = wav_bytes[start : start + 32], wav_bytes[start + 32 : end]
-            if verify and hashlib.sha256(photo).digest() != checksum:
-                raise ChecksumError("the photo stored in this WAV is damaged")
-            return photo
-    raise Ds2pError("this WAV contains no photo to restore")
+def restore_photo(sound: bytes, verify: bool = True) -> bytes:
+    """Return the original photo file from a WAV or FLAC made by `sonify`."""
+    if is_flac(sound):
+        blocks, _ = _flac_blocks(sound)
+        apps = [body for kind, body in blocks if kind == FLAC_APPLICATION]
+        found = {name: b"".join(b[4:] for b in apps if b[:4] == name)
+                 for name in (PHOTO_CHUNK, PACKED_CHUNK)}
+    else:
+        found = {name: sound[start:end] for name, start, end in wav.chunks(sound)
+                 if name in (PHOTO_CHUNK, PACKED_CHUNK)}
+
+    if found.get(PACKED_CHUNK):
+        content = found[PACKED_CHUNK]
+        try:
+            photo = zlib.decompress(content[32:])
+        except zlib.error as e:
+            raise Ds2pError("the photo stored in this sound is damaged") from e
+    elif found.get(PHOTO_CHUNK):
+        content = found[PHOTO_CHUNK]
+        photo = content[32:]
+    else:
+        raise Ds2pError("this sound contains no photo to restore")
+    if verify and hashlib.sha256(photo).digest() != content[:32]:
+        raise ChecksumError("the photo stored in this sound is damaged")
+    return photo
+
+
+def is_flac(buf: bytes) -> bool:
+    return buf[:4] == b"fLaC"
+
+
+def _pack_photo(photo: bytes):
+    """Return (chunk name, content), compressed if that is worthwhile."""
+    checksum = hashlib.sha256(photo).digest()
+    packed = zlib.compress(photo)
+    if len(packed) < 0.99 * len(photo):  # most photos are compressed already
+        return PACKED_CHUNK, checksum + packed
+    return PHOTO_CHUNK, checksum + photo
 
 
 def _sensor_pixels(photo: bytes) -> np.ndarray:
@@ -70,17 +107,52 @@ def _normalise(pixels: np.ndarray) -> np.ndarray:
     return np.rint(pixels).astype("<i2")
 
 
-def _wav(samples: np.ndarray, rate: int, photo: Optional[bytes]) -> bytes:
+def _wav(samples: np.ndarray, rate: int, extra) -> bytes:
     fmt = struct.pack("<HHIIHH", 1, 1, rate, rate * 2, 2, 16)
-    parts = [(b"fmt ", [fmt]), (b"data", [samples.tobytes()])]
-    if photo is not None:
-        parts.append((PHOTO_CHUNK, [hashlib.sha256(photo).digest(), photo]))
+    parts = [(b"fmt ", fmt), (b"data", samples.tobytes())]
+    if extra:
+        parts.append(extra)
 
     body = [b"WAVE"]
     for name, content in parts:
-        size = sum(map(len, content))
-        body += [name, struct.pack("<I", size & 0xFFFFFFFF), *content, b"\0" * (size & 1)]
+        size = len(content)
+        body += [name, struct.pack("<I", size & 0xFFFFFFFF), content, b"\0" * (size & 1)]
     total = sum(map(len, body))
     if total > 0xFFFFFFFF:
         raise Ds2pError("photo is too large for a WAV file")
     return b"".join([b"RIFF", struct.pack("<I", total), *body])
+
+
+def _flac(samples: np.ndarray, rate: int, extra) -> bytes:
+    import soundfile
+
+    out = io.BytesIO()
+    try:
+        soundfile.write(out, samples, rate, format="FLAC", subtype="PCM_16")
+    except (soundfile.LibsndfileError, ValueError) as e:
+        raise Ds2pError(f"cannot write FLAC at {rate} Hz: {e}") from e
+    blocks, audio = _flac_blocks(out.getvalue())
+    if extra:
+        name, content = extra
+        step = FLAC_BLOCK_MAX - len(name)
+        blocks += [(FLAC_APPLICATION, name + content[i : i + step])
+                   for i in range(0, len(content), step)]
+    parts = [b"fLaC"]
+    for number, (kind, body) in enumerate(blocks, 1):
+        last = 0x80 if number == len(blocks) else 0
+        parts += [bytes([last | kind]), len(body).to_bytes(3, "big"), body]
+    return b"".join([*parts, audio])
+
+
+def _flac_blocks(buf: bytes):
+    """Split a FLAC file into its metadata blocks [(type, content)] and audio."""
+    blocks = []
+    pos, last = 4, False
+    while not last:
+        if pos + 4 > len(buf):
+            raise Ds2pError("FLAC file is damaged or incomplete")
+        last, kind = buf[pos] >= 0x80, buf[pos] & 0x7F
+        end = pos + 4 + int.from_bytes(buf[pos + 1 : pos + 4], "big")
+        blocks.append((kind, buf[pos + 4 : end]))
+        pos = end
+    return blocks, buf[pos:]

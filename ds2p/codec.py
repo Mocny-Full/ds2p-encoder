@@ -21,7 +21,10 @@ from . import dng, wav
 from .errors import ChecksumError, Ds2pError, NoSoundError
 
 MAGIC = b"ds2p\0"
-VERSION = 1
+VERSION = 2
+# Samples with an odd size are filled up with a zero byte at this position. Small
+# numbers compress better, so it goes above the lowest byte since version 2.
+PAD_AT = {1: 0, 2: 1}
 SILENCE = 0x8000
 MIN_SIDE = 64  # raw converters tend to reject tiny pictures
 
@@ -29,20 +32,19 @@ MIN_SIDE = 64  # raw converters tend to reject tiny pictures
 def _to_words(data: bytes, kind: str, channels: int, width: int) -> np.ndarray:
     """Return uint16 words, shape (frames, channels, words), low word first."""
     samples = np.frombuffer(data, np.uint8).reshape(-1, width)
-    pad = width & 1  # odd sizes get a zero byte below the least significant one
-    padded = np.zeros((len(samples), width + pad), np.uint8)
-    padded[:, pad:] = samples
-    words = padded.view("<u2").astype(np.uint16)
+    if width & 1:
+        samples = np.insert(samples, PAD_AT[VERSION], 0, axis=1)
+    words = np.ascontiguousarray(samples).view("<u2").astype(np.uint16)
     if kind == "int":
         words[:, -1] ^= SILENCE
     elif kind == "float":
         negative = words[:, -1] >= SILENCE
         words[negative] ^= 0xFFFF
         words[~negative, -1] ^= SILENCE
-    return words.reshape(-1, channels, (width + pad) // 2)
+    return words.reshape(-1, channels, (width + 1) // 2)
 
 
-def _from_words(words: np.ndarray, kind: str, width: int) -> bytes:
+def _from_words(words: np.ndarray, kind: str, width: int, version: int) -> bytes:
     words = words.reshape(-1, words.shape[-1]).copy()
     if kind == "int":
         words[:, -1] ^= SILENCE
@@ -51,11 +53,16 @@ def _from_words(words: np.ndarray, kind: str, width: int) -> bytes:
         words[negative] ^= 0xFFFF
         words[~negative, -1] ^= SILENCE
     raw = words.astype("<u2").view(np.uint8)
-    return raw[:, width & 1 :].tobytes()
+    if width & 1:
+        raw = np.delete(raw, PAD_AT[version], axis=1)
+    return raw.tobytes()
 
 
 def encode(wav_bytes: bytes, width: Optional[int] = None) -> bytes:
-    """Convert a WAV file to a DNG file. `width` is the picture width in pixels."""
+    """Convert a WAV file to a DNG file.
+
+    `width` is the picture width in pixels, rounded up to a multiple of 16.
+    """
     info = wav.parse(wav_bytes)
     words = _to_words(
         wav_bytes[info.start : info.end], info.kind, info.channels, info.sample_bytes
@@ -64,15 +71,20 @@ def encode(wav_bytes: bytes, width: Optional[int] = None) -> bytes:
     planes = channels * depth
 
     if width is None:
-        width = max(MIN_SIDE, math.ceil(math.sqrt(1.5 * frames * planes) / 16) * 16)
+        width = max(MIN_SIDE, math.ceil(math.sqrt(1.5 * frames * planes)))
     if not MIN_SIDE <= width <= dng.MAX_SIDE:
         raise Ds2pError(f"width must be between {MIN_SIDE} and {dng.MAX_SIDE}")
+    width = math.ceil(width / 16) * 16
     rows = max(math.ceil(frames / width), math.ceil(MIN_SIDE / planes))
+    # Planes start on a tile, because sounds and noise compress best separately.
+    tile = min(dng.tile_rows(width), math.ceil(rows / 16) * 16)
+    rows = math.ceil(rows / tile) * tile
     if rows * planes > dng.MAX_SIDE:
         raise Ds2pError("picture would be too tall; use a larger width")
 
     pixels = np.zeros((planes, rows * width), np.uint16)
-    pixels[:channels] = SILENCE
+    white = 0xFF if info.sample_bytes == 1 else 0xFFFF
+    pixels[:channels] = (white + 1) // 2  # silence
     # (frames, channels, low..high) -> (high..low, channels, frames)
     pixels[:, :frames] = words[:, :, ::-1].transpose(2, 1, 0).reshape(planes, frames)
 
@@ -89,7 +101,7 @@ def encode(wav_bytes: bytes, width: Optional[int] = None) -> bytes:
         "sha256": hashlib.sha256(wav_bytes).hexdigest(),
     }).encode()
     private = MAGIC + struct.pack("<I", len(meta)) + meta + prefix + suffix
-    return dng.write(pixels.reshape(planes * rows, width), private)
+    return dng.write(pixels.reshape(planes * rows, width), private, tile, white)
 
 
 def decode(dng_bytes: bytes, verify: bool = True) -> bytes:
@@ -105,7 +117,7 @@ def decode(dng_bytes: bytes, verify: bool = True) -> bytes:
         at = len(MAGIC) + 4
         size = struct.unpack_from("<I", private, len(MAGIC))[0]
         meta = json.loads(private[at : at + size])
-        if meta["version"] != VERSION:
+        if meta["version"] not in PAD_AT:
             raise Ds2pError(f"unsupported ds2p format version {meta['version']}")
         rest = private[at + size :]
         prefix = rest[: meta["prefix"]]
@@ -116,7 +128,7 @@ def decode(dng_bytes: bytes, verify: bool = True) -> bytes:
         if planes.shape[2] < frames:
             raise ValueError("too few pixels")
         words = planes[:, :, :frames].transpose(2, 1, 0)[:, :, ::-1]
-        data = _from_words(words, meta["kind"], meta["sample_bytes"])
+        data = _from_words(words, meta["kind"], meta["sample_bytes"], meta["version"])
         checksum = meta["sha256"]
     except (struct.error, KeyError, TypeError, ValueError) as e:
         raise Ds2pError("ds2p metadata is damaged or does not match the picture") from e

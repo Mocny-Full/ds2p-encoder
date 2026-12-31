@@ -7,11 +7,11 @@ name = "ds2p-encoder"
 version = "0.1.0"
 description = "Direct sound to picture: store WAV audio losslessly as a DNG raw image"
 readme = "README.md"
-requires-python = ">=3.9"
-dependencies = ["numpy", "rawpy"]
+requires-python = ">=3.12"
+dependencies = ["numpy", "rawpy", "soundfile", "imagecodecs>=2026.11.11"]
 
 [project.optional-dependencies]
-test = ["pytest", "tifffile", "imagecodecs"]
+test = ["pytest", "tifffile"]
 
 [project.scripts]
 ds2p = "ds2p.cli:main"

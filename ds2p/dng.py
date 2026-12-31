@@ -1,38 +1,86 @@
-"""Minimal DNG (TIFF) reader and writer for one 16-bit monochrome raw image."""
+"""Minimal DNG (TIFF) reader and writer for one 16-bit monochrome raw image.
 
+Pixels are compressed with lossless JPEG, the standard for DNG. It stores the
+difference to the pixel on the left, which here is the previous audio sample.
+"""
+
+import os
 import struct
+from concurrent.futures import ThreadPoolExecutor
 
+import imagecodecs
 import numpy as np
 
 from .errors import Ds2pError, NoSoundError
 
-MAX_SIDE = 65000  # Adobe's limit for a DNG side
-PREVIEW_SIDE = 1024
+MAX_SIDE = 64992  # Adobe allows 65000, tiles need multiples of 16
+PREVIEW_SIDE = 256
+TILE_PIXELS = 1 << 16  # each tile gets its own code table, so it adapts to the sound
 
 BYTE, ASCII, SHORT, LONG = 1, 2, 3, 4
 _SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4}
 
 WIDTH, HEIGHT, BITS, COMPRESSION, PHOTOMETRIC = 256, 257, 258, 259, 262
 STRIP_OFFSETS, SAMPLES_PER_PIXEL, STRIP_COUNTS = 273, 277, 279
+TILE_WIDTH, TILE_LENGTH, TILE_OFFSETS, TILE_COUNTS = 322, 323, 324, 325
 SUB_IFDS, PRIVATE_DATA = 330, 50740
 LINEAR_RAW = 34892
+UNCOMPRESSED, JPEG = 1, 7
 
 
-def _image_tags(image, offset, subfile, photometric):
+def tile_rows(width: int) -> int:
+    """A good tile height for pictures of this width."""
+    return -(-TILE_PIXELS // (width * 16)) * 16
+
+
+def _image_tags(image, blocks, tile, offset, subfile, photometric):
+    """Describe an image stored as JPEG tiles, or as is if `tile` is None."""
     height, width = image.shape
-    return {
+    counts = [len(block) for block in blocks]
+    offsets = [offset]
+    for count in counts[:-1]:
+        offsets.append(offsets[-1] + count)
+    tags = {
         254: (LONG, [subfile]),
         WIDTH: (LONG, [width]),
         HEIGHT: (LONG, [height]),
         BITS: (SHORT, [image.dtype.itemsize * 8]),
-        COMPRESSION: (SHORT, [1]),
+        COMPRESSION: (SHORT, [JPEG if tile else UNCOMPRESSED]),
         PHOTOMETRIC: (SHORT, [photometric]),
-        STRIP_OFFSETS: (LONG, [offset]),
         SAMPLES_PER_PIXEL: (SHORT, [1]),
-        278: (LONG, [height]),  # RowsPerStrip
-        STRIP_COUNTS: (LONG, [image.nbytes]),
         284: (SHORT, [1]),  # PlanarConfiguration
     }
+    if tile:
+        tags[TILE_WIDTH] = (LONG, [tile[1]])
+        tags[TILE_LENGTH] = (LONG, [tile[0]])
+        tags[TILE_OFFSETS] = (LONG, offsets)
+        tags[TILE_COUNTS] = (LONG, counts)
+    else:
+        tags[STRIP_OFFSETS] = (LONG, offsets)
+        tags[278] = (LONG, [height])  # RowsPerStrip
+        tags[STRIP_COUNTS] = (LONG, counts)
+    return tags
+
+
+def _threads():
+    return ThreadPoolExecutor(min(8, os.cpu_count() or 1))
+
+
+def _compress(pixels, rows):
+    """Return (blocks, tile shape), or one plain block if that is smaller."""
+    height, width = pixels.shape
+    # LibRaw misreads tiles that extend beyond the picture.
+    assert width % 16 == rows % 16 == height % rows == 0
+
+    def tile(top):
+        part = pixels[top : top + rows]
+        return imagecodecs.jpeg_encode(part, lossless=True, predictor=1, bitspersample=16)
+
+    with _threads() as pool:
+        blocks = list(pool.map(tile, range(0, height, rows)))
+    if sum(map(len, blocks)) < pixels.nbytes:
+        return blocks, (rows, width)
+    return [pixels.astype("<u2").tobytes()], None
 
 
 def _pack_ifd(tags, offset):
@@ -55,18 +103,21 @@ def _pack_ifd(tags, offset):
     return table + b"\0\0\0\0" + extra
 
 
-def _preview(pixels):
+def _preview(pixels, white):
     """Shrink to an 8-bit, gamma-encoded picture for file browsers."""
     step = -(-max(pixels.shape) // PREVIEW_SIDE)
-    linear = pixels[::step, ::step] / 65535
+    linear = pixels[::step, ::step] / white
     return np.rint(255 * linear ** (1 / 2.2)).astype(np.uint8)
 
 
-def write(pixels: np.ndarray, private: bytes) -> bytes:
-    preview = _preview(pixels)
+def write(pixels: np.ndarray, private: bytes, rows: int, white: int) -> bytes:
+    """Build a DNG from tiles of `rows` rows that are as wide as the picture."""
+    preview = _preview(pixels, white)
+    small = [preview.tobytes()]
+    blocks, tile = _compress(pixels, rows)
 
     def layout(sub_at, preview_at, raw_at):
-        main = _image_tags(preview, preview_at, 1, 1)
+        main = _image_tags(preview, small, None, preview_at, 1, 1)
         main.update({
             271: (ASCII, b"ds2p\0"),  # Make
             272: (ASCII, b"Sound\0"),  # Model
@@ -78,26 +129,29 @@ def write(pixels: np.ndarray, private: bytes) -> bytes:
             50708: (ASCII, b"ds2p Sound\0"),  # UniqueCameraModel
             PRIVATE_DATA: (BYTE, private),
         })
-        raw = _image_tags(pixels, raw_at, 0, LINEAR_RAW)
+        raw = _image_tags(pixels, blocks, tile, raw_at, 0, LINEAR_RAW)
         raw[50714] = (SHORT, [0])  # BlackLevel
-        raw[50717] = (LONG, [65535])  # WhiteLevel
+        raw[50717] = (LONG, [white])  # WhiteLevel
         return _pack_ifd(main, 8), _pack_ifd(raw, sub_at)
+
+    # Offsets are 32-bit, so check before writing any.
+    size = sum(map(len, blocks))
+    if size + len(private) + preview.nbytes + 16 * len(blocks) + 4096 > 0xFFFFFFFF:
+        raise Ds2pError("audio is too long: the DNG would exceed 4 GB")
 
     # Directory sizes do not depend on the offsets, so measure first.
     main, sub = layout(0, 0, 0)
     sub_at = 8 + len(main)
     preview_at = sub_at + len(sub)
     raw_at = (preview_at + preview.nbytes + 15) & ~15
-    if raw_at + pixels.nbytes > 0xFFFFFFFF:
-        raise Ds2pError("audio is too long: the DNG would exceed 4 GB")
     main, sub = layout(sub_at, preview_at, raw_at)
 
-    head = b"II*\0" + struct.pack("<I", 8) + main + sub + preview.tobytes()
-    return b"".join([head.ljust(raw_at, b"\0"), pixels.astype("<u2").tobytes()])
+    head = b"II*\0" + struct.pack("<I", 8) + main + sub + small[0]
+    return b"".join([head.ljust(raw_at, b"\0"), *blocks])
 
 
 def read(buf: bytes):
-    """Return (pixels, private data) of a DNG with uncompressed 16-bit raw data."""
+    """Return (pixels, private data) of a DNG written by `write`."""
     order = {b"II": "<", b"MM": ">"}.get(buf[:2])
     try:
         if order is None or struct.unpack_from(order + "H", buf, 2)[0] != 42:
@@ -109,21 +163,49 @@ def read(buf: bytes):
         raw = next((i for i in ifds if i.get(PHOTOMETRIC) == [LINEAR_RAW]), None)
         if raw is None:
             raise Ds2pError("DNG has no monochrome raw image")
-        if (raw[COMPRESSION], raw[BITS], raw[SAMPLES_PER_PIXEL]) != ([1], [16], [1]):
-            raise Ds2pError(
-                "raw image was re-compressed or converted by other software; "
-                "only uncompressed 16-bit monochrome data can be decoded"
-            )
+        pixels = _read_pixels(buf, order, raw)
+    except (struct.error, KeyError, IndexError, ZeroDivisionError) as e:
+        raise Ds2pError("DNG file is damaged or incomplete") from e
+    return pixels, main[PRIVATE_DATA]
+
+
+def _read_pixels(buf, order, raw):
+    width, height = raw[WIDTH][0], raw[HEIGHT][0]
+    layout = raw[COMPRESSION][0], raw[BITS], raw[SAMPLES_PER_PIXEL]
+    if layout == (UNCOMPRESSED, [16], [1]) and STRIP_OFFSETS in raw:
         strips = b"".join(
             buf[at : at + n] for at, n in zip(raw[STRIP_OFFSETS], raw[STRIP_COUNTS])
         )
-        width, height = raw[WIDTH][0], raw[HEIGHT][0]
-    except (struct.error, KeyError, IndexError) as e:
-        raise Ds2pError("DNG file is damaged or incomplete") from e
-    if len(strips) != width * height * 2:
+        if len(strips) != width * height * 2:
+            raise Ds2pError("DNG file is damaged or incomplete")
+        pixels = np.frombuffer(strips, order + "u2").astype(np.uint16)
+        return pixels.reshape(height, width)
+    if layout != (JPEG, [16], [1]) or TILE_OFFSETS not in raw:
+        raise Ds2pError("raw image was converted by other software and cannot be decoded")
+
+    shape = raw[TILE_LENGTH][0], raw[TILE_WIDTH][0]
+    across, down = -(-width // shape[1]), -(-height // shape[0])
+    tiles = list(zip(raw[TILE_OFFSETS], raw[TILE_COUNTS]))
+    # Check the ends of the tiles before reserving memory for the picture.
+    if len(tiles) != across * down or any(at + n > len(buf) for at, n in tiles):
         raise Ds2pError("DNG file is damaged or incomplete")
-    pixels = np.frombuffer(strips, order + "u2").astype(np.uint16)
-    return pixels.reshape(height, width), main[PRIVATE_DATA]
+    pixels = np.empty((height, width), np.uint16)
+
+    def fill(index):
+        at, count = tiles[index]
+        tile = imagecodecs.jpeg_decode(buf[at : at + count])
+        if tile.shape != shape or tile.dtype != np.uint16:
+            raise Ds2pError("raw image was converted by other software and cannot be decoded")
+        top, left = index // across * shape[0], index % across * shape[1]
+        part = pixels[top : top + shape[0], left : left + shape[1]]
+        part[:] = tile[: part.shape[0], : part.shape[1]]
+
+    try:
+        with _threads() as pool:
+            list(pool.map(fill, range(len(tiles))))
+    except imagecodecs.JpegError as e:
+        raise Ds2pError("DNG file is damaged or incomplete") from e
+    return pixels
 
 
 def _read_ifd(buf, order, offset):
