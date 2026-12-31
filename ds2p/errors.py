@@ -11,3 +11,7 @@ class NoSoundError(Ds2pError):
 
     def __init__(self):
         super().__init__("this DNG contains no ds2p sound data")
+
+
+class PasswordError(Ds2pError):
+    """A password is needed or wrong."""

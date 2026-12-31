@@ -1,4 +1,5 @@
 import io
+import unicodedata
 
 import numpy as np
 import pytest
@@ -8,8 +9,13 @@ import tifffile
 from PIL import Image
 from test_ds2p import make_photo, make_wav, noise, smooth_photo, tone
 
-from ds2p import ChecksumError, Ds2pError, decode, encode, hide, restore_photo, reveal, sonify, space
+from ds2p import (
+    ChecksumError, Ds2pError, PasswordError, decode, encode, hide, restore_photo, reveal, sonify, space,
+)
+from ds2p import crypt
 from ds2p.cli import main
+from ds2p.covers import open_cover
+from ds2p.steg import HEADER_SAMPLES
 
 
 def picture(kind="PNG", mode="RGB", size=(300, 200), **options):
@@ -202,3 +208,60 @@ def test_hidden_name_cannot_leave_the_folder(tmp_path):
     assert (folder / "evil.txt").read_bytes() == b"x"
     (folder / "d.png").write_bytes(hide(COVERS["png"], b"x", "..").data)
     assert main(["reveal", str(folder / "d.png")]) == 1
+
+
+def test_password():
+    secret = make_wav(tone(5000))
+    result = hide(COVERS["png"], secret, "private-name.wav", password="zażółć")
+    assert reveal(result.data, "zażółć") == (secret, "private-name.wav")
+    assert reveal(result.data, unicodedata.normalize("NFD", "zażółć")).data == secret
+    for wrong in (None, "zazolc"):
+        with pytest.raises(PasswordError):
+            reveal(result.data, wrong)
+    with pytest.raises(Ds2pError, match="empty"):
+        hide(COVERS["png"], secret, password="")
+
+
+def test_encrypted_data_shows_nothing_about_the_secret():
+    low = [open_cover(hide(COVERS["wav16"], b"attack at dawn", "plan.txt", 1, "pw").data).low
+           for _ in range(2)]
+    content = [np.packbits(x[HEADER_SAMPLES : HEADER_SAMPLES + 600] & 1).tobytes() for x in low]
+    assert content[0] != content[1]  # fresh salt every time
+    assert b"attack" not in content[0] and b"plan" not in content[0]
+
+
+def test_password_space_is_exact():
+    room = space(COVERS["png"])[1]
+    secret = noise(room - 2 - 1 - 1 - crypt.OVERHEAD)
+    assert hide(COVERS["png"], secret, "x", 1, "pw").used == room
+    with pytest.raises(Ds2pError, match="not enough space"):
+        hide(COVERS["png"], secret + b"x", "x", 1, "pw")
+
+
+def test_password_cli(tmp_path, capsys, monkeypatch):
+    cover, out, file = tmp_path / "c.png", tmp_path / "o.png", tmp_path / "pw.txt"
+    cover.write_bytes(COVERS["png"])
+    file.write_text("hunter2\n")
+    hiding = ["hide", "-f", str(cover), "--text", "hi", "-o", str(out)]
+
+    def typed(*answers):
+        answers = iter(answers)
+        monkeypatch.setattr("getpass.getpass", lambda prompt: next(answers))
+
+    typed("one", "two")
+    assert main([*hiding, "--password"]) == 1 and not out.exists()
+    typed("hunter2", "hunter2")
+    assert main([*hiding, "--password"]) == 0
+    assert "encrypted" in capsys.readouterr().out
+    assert main(["reveal", str(out), "--password-file", str(file)]) == 0
+    assert capsys.readouterr().out == "hi\n"
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False, raising=False)
+    assert main(["reveal", str(out)]) == 1
+    assert "password" in capsys.readouterr().err
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    typed("hunter2")
+    assert main(["reveal", str(out)]) == 0
+    typed("wrong")
+    assert main(["reveal", str(out), "--password"]) == 1
+    file.write_text("")
+    assert main([*hiding, "--password-file", str(file)]) == 1

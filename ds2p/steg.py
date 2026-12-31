@@ -11,15 +11,16 @@ from typing import NamedTuple, Optional
 
 import numpy as np
 
-from . import codec, wav
+from . import codec, crypt, wav
 from .covers import open_cover
-from .errors import ChecksumError, Ds2pError
+from .errors import ChecksumError, Ds2pError, PasswordError
 
 MODES = (1, 2, 3)
 HEADER = struct.Struct("<4sBBQ32s")  # magic, bits, packing, size, SHA-256
 HEADER_SAMPLES = HEADER.size * 8
 MAGIC = b"ds2s"
 PLAIN, ZLIB, PICTURE = 0, 1, 2
+ENCRYPTED = 3  # the actual packing is the first encrypted byte
 
 
 class Hidden(NamedTuple):
@@ -59,11 +60,18 @@ def pack(secret: bytes, name: str = ""):
     return min(options, key=lambda option: len(option[1]))
 
 
-def hide(cover: bytes, secret: bytes, name: str = "", bits: Optional[int] = None) -> Hidden:
+def hide(
+    cover: bytes,
+    secret: bytes,
+    name: str = "",
+    bits: Optional[int] = None,
+    password: Optional[str] = None,
+) -> Hidden:
     """Hide a file (or UTF-8 text, if `name` is empty) in a sound or picture.
 
     `bits` is the number of lowest bits to use per sample: 1, 2 or 3. By default
-    it is the smallest that offers enough space.
+    it is the smallest that offers enough space. With `password`, the secret and its
+    name are encrypted.
     """
     if bits is not None and bits not in MODES:
         raise Ds2pError("bits must be 1, 2 or 3")
@@ -71,14 +79,18 @@ def hide(cover: bytes, secret: bytes, name: str = "", bits: Optional[int] = None
     low = opened.low
     packing, content = pack(secret, name)
 
-    fitting = [m for m in MODES if len(content) <= _capacity(low.size, m)]
+    size = len(content) + (1 + crypt.OVERHEAD if password is not None else 0)
+    fitting = [m for m in MODES if size <= _capacity(low.size, m)]
     if low.size < HEADER_SAMPLES or not fitting or (bits and bits < fitting[0]):
-        message = (f"not enough space: the secret needs {len(content):,} bytes, but "
+        message = (f"not enough space: the secret needs {size:,} bytes, but "
                    f"{bits or MODES[-1]}-bit mode offers {_capacity(low.size, bits or MODES[-1]):,}")
         if fitting and low.size >= HEADER_SAMPLES:
             message += f" (it would fit with {fitting[0]} bits)"
         raise Ds2pError(message)
     bits = bits or fitting[0]
+    if password is not None:
+        content = crypt.encrypt(bytes([packing]) + content, password)
+        packing = ENCRYPTED
 
     header = HEADER.pack(MAGIC, bits, packing, len(content), hashlib.sha256(content).digest())
     _put(low[:HEADER_SAMPLES], header, 1)
@@ -86,8 +98,12 @@ def hide(cover: bytes, secret: bytes, name: str = "", bits: Optional[int] = None
     return Hidden(opened.build(low), opened.suffix, bits, len(content), _capacity(low.size, bits))
 
 
-def reveal(carrier: bytes) -> Secret:
-    """Return what `hide` has hidden in a sound or picture."""
+def reveal(carrier: bytes, password: Optional[str] = None) -> Secret:
+    """Return what `hide` has hidden in a sound or picture.
+
+    Raises PasswordError if the secret is encrypted and `password` is missing or
+    wrong. The password is ignored if the secret is not encrypted.
+    """
     low = open_cover(carrier).low
     nothing = Ds2pError("nothing is hidden in this file, or it was changed afterwards")
     if low.size < HEADER_SAMPLES:
@@ -100,6 +116,11 @@ def reveal(carrier: bytes) -> Secret:
     content = _get(low[HEADER_SAMPLES:], size, bits)
     if hashlib.sha256(content).digest() != checksum:
         raise ChecksumError("the hidden data is damaged: the file was changed after hiding it")
+    if packing == ENCRYPTED:
+        if password is None:
+            raise PasswordError("the hidden data is protected with a password")
+        content = crypt.decrypt(content, password)
+        packing, content = content[0], content[1:]
     try:
         if packing == ZLIB:
             content = zlib.decompress(content)

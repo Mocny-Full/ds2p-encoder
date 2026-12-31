@@ -1,10 +1,11 @@
 import argparse
+import getpass
 import sys
 from pathlib import Path
 
 from . import steg
 from .codec import ChecksumError, decode, encode
-from .errors import Ds2pError, NoSoundError
+from .errors import Ds2pError, NoSoundError, PasswordError
 from .flac import is_flac
 from .photo import DEFAULT_RATE, restore_photo, sonify
 from .wav import is_wav
@@ -99,6 +100,7 @@ def _add_steganography(commands):
     hide.add_argument("--bits", type=int, choices=steg.MODES,
                       help="lowest bits to use per sample: more space, but easier to "
                            "notice (default: as few as possible)")
+    _add_password(hide, "encrypt the secret; asks for a password")
     hide.add_argument("-o", "--output", type=Path, help="default: <cover>-hidden.<type>")
     hide.add_argument("-f", "--force", action="store_true",
                       help="overwrite an existing output file")
@@ -108,9 +110,43 @@ def _add_steganography(commands):
     reveal.add_argument("input", type=Path)
     reveal.add_argument("output", type=Path, nargs="?",
                         help="default: original name of the hidden file; text is printed")
+    _add_password(reveal, "ask for the password first (otherwise only if needed)")
     reveal.add_argument("-f", "--force", action="store_true",
                         help="overwrite an existing output file")
     reveal.set_defaults(run=_reveal)
+
+
+def _add_password(command, text):
+    group = command.add_mutually_exclusive_group()
+    # Takes no value: a password on the command line stays in the shell history.
+    group.add_argument("--password", action="store_true", help=text)
+    group.add_argument("--password-file", type=Path, metavar="FILE",
+                       help="read the password from the first line of a file")
+
+
+def _password(args, confirm=False):
+    if args.password_file:
+        try:
+            lines = args.password_file.read_text("utf-8-sig").splitlines()
+        except UnicodeDecodeError as e:
+            raise Ds2pError(f"{args.password_file} is not a text file") from e
+        password = lines[0] if lines else ""
+    elif args.password:
+        password = _ask("Password: ")
+        if confirm and password and _ask("Repeat password: ") != password:
+            raise Ds2pError("the passwords are different")
+    else:
+        return None
+    if not password:
+        raise Ds2pError("the password is empty")
+    return password
+
+
+def _ask(prompt):
+    try:
+        return getpass.getpass(prompt)
+    except EOFError as e:
+        raise Ds2pError("no password was entered") from e
 
 
 def _size(count):
@@ -146,18 +182,27 @@ def _hide(args):
         secret, name = args.text.encode(), ""
     else:
         secret, name = args.secret.read_bytes(), args.secret.name
-    result = steg.hide(args.cover.read_bytes(), secret, name, args.bits)
+    cover = args.cover.read_bytes()
+    result = steg.hide(cover, secret, name, args.bits, _password(args, confirm=True))
     output = args.output or args.cover.with_name(f"{args.cover.stem}-hidden{result.suffix}")
     if output.suffix.lower() != result.suffix:
         raise Ds2pError(f"the output for this cover must be a {result.suffix} file")
     _write(output, result.data, args.force)
     print(f"{output}: {_size(result.used)} hidden in {result.bits}-bit mode, "
-          f"{result.used / result.space:.1%} of {_size(result.space)}")
+          f"{result.used / result.space:.1%} of {_size(result.space)}"
+          + (", encrypted" if args.password or args.password_file else ""))
     return 0
 
 
 def _reveal(args):
-    secret = steg.reveal(args.input.read_bytes())
+    source = args.input.read_bytes()
+    password = _password(args)
+    try:
+        secret = steg.reveal(source, password)
+    except PasswordError:
+        if password is not None or not sys.stdin.isatty():
+            raise
+        secret = steg.reveal(source, _ask("Password: "))
     output = args.output
     if output is None:
         if not secret.name:

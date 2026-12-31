@@ -102,13 +102,17 @@ ds2p reveal song-hidden.wav              # prints the text
 - Secrets are compressed first if that helps, and come back byte for byte.
 - **Any later change destroys the secret**: saving as JPEG or MP3, resizing,
   editing, or sending through apps that re-compress pictures.
-- **Hidden is not encrypted.** Anyone with `ds2p` can reveal it, and analysis can
-  detect it. Encrypt sensitive files before hiding them.
+- **Without a password, hidden is not encrypted**: anyone with `ds2p` can reveal it.
+- `hide --password` asks for a password and encrypts the secret and its name
+  (AES-256-GCM, key derived with scrypt). `reveal` asks for it when needed. For
+  scripts, `--password-file FILE` reads it from the first line of a file.
+- **A forgotten password cannot be recovered.** A password protects the content,
+  not the fact that something is hidden: `ds2p` and analysis can still detect it.
 - `reveal` finds what `hide` put in the samples. The photo that `sonify` stores in
   its sounds is separate; `decode` returns it as before.
 
-From Python: `ds2p.space(cover)`, `ds2p.hide(cover, secret, name, bits)` and
-`ds2p.reveal(file)`.
+From Python: `ds2p.space(cover)`, `ds2p.hide(cover, secret, name, bits, password)`
+and `ds2p.reveal(file, password)`.
 
 ## Tests
 
