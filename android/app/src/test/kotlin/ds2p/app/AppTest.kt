@@ -3,6 +3,7 @@ package ds2p.app
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -142,6 +143,15 @@ class AppTest {
         act { model.openCover(Uri.fromFile(File("build.gradle.kts").absoluteFile)) }
         assertEquals("this is not a supported sound or picture", model.message)
         assertNull(model.cover)
+    }
+
+    @Test
+    fun savesWithTheTypeOfTheExtension() {
+        for ((name, type) in mapOf("a.b.DNG" to "image/x-adobe-dng", "a.unknown" to "application/octet-stream", "a" to "application/octet-stream")) {
+            val intent = SaveDocument().createIntent(compose.activity, name)
+            assertEquals(type, intent.type)
+            assertEquals(name, intent.getStringExtra(Intent.EXTRA_TITLE))
+        }
     }
 
     @Test
