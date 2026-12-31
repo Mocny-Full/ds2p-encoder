@@ -15,10 +15,12 @@ object PhotoSound {
     private const val PACKED_CHUNK = "ds2z"
 
     /**
-     * Converts a photo to a 16-bit WAV, one sample per pixel. Its left half is the left channel, or with
-     * [mono] whole rows play one after another. The WAV carries the photo itself if [keepPhoto].
+     * Converts a photo to a 16-bit WAV or [flac], one sample per pixel. Its left half is the left channel, or with
+     * [mono] whole rows play one after another. The sound carries the photo itself if [keepPhoto].
      */
-    fun sonify(photo: ByteArray, rate: Int = DEFAULT_RATE, keepPhoto: Boolean = true, mono: Boolean = false): ByteArray {
+    fun sonify(
+        photo: ByteArray, rate: Int = DEFAULT_RATE, keepPhoto: Boolean = true, mono: Boolean = false, flac: Boolean = false,
+    ): ByteArray {
         if (rate !in 1..MAX_RATE) throw Ds2pException("sample rate must be between 1 and $MAX_RATE")
         val tiff = Tiff(photo)
         if (Tiff.DNG_VERSION !in tiff.directories[0]) throw Ds2pException("not a DNG file")
@@ -58,7 +60,14 @@ object PhotoSound {
                 at += channels * 2
             }
         }
-        return Wav.build16(samples, channels, rate, if (keepPhoto) pack(photo) else null)
+        val extra = if (keepPhoto) pack(photo) else null
+        if (!flac) return Wav.build16(samples, channels, rate, extra)
+        val content = extra?.let { join(it.second) } ?: ByteArray(0)
+        val step = Flac.BLOCK_MAX - 4
+        val blocks = (content.indices step step).map {
+            Flac.Block(Flac.APPLICATION, extra!!.first.toByteArray() + content.copyOfRange(it, minOf(it + step, content.size)))
+        }
+        return Flac.encode(Pcm(channels, rate, 16, samples), blocks)
     }
 
     private fun pack(photo: ByteArray): Pair<String, List<ByteArray>> {
@@ -67,33 +76,18 @@ object PhotoSound {
         return if (small) PACKED_CHUNK to listOf(sha256(photo), packed) else PHOTO_CHUNK to listOf(sha256(photo), photo)
     }
 
-    internal fun isFlac(buf: ByteArray) = buf.hasAt(0, "fLaC")
-
     private fun find(sound: ByteArray): Pair<String, ByteArray>? {
         val names = listOf(PACKED_CHUNK, PHOTO_CHUNK)
-        if (!isFlac(sound)) {
+        if (!Flac.isFlac(sound)) {
             val chunk = Wav.chunks(sound).firstOrNull { it.id in names } ?: return null
             return chunk.id to sound.copyOfRange(chunk.start, chunk.end)
         }
-        val blocks = mutableListOf<ByteArray>()
-        var name = ""
-        var pos = 4
-        while (pos + 4 <= sound.size) {
-            val kind = sound.u8(pos)
-            val end = pos + 4 + (sound.u8(pos + 1) shl 16) + sound.u16(pos + 2, true)
-            if (end > sound.size) throw Ds2pException("FLAC file is damaged or incomplete")
-            val id = names.firstOrNull { end - pos >= 8 && sound.hasAt(pos + 4, it) }
-            if (kind and 0x7F == 2 && id != null) {
-                name = id
-                blocks += sound.copyOfRange(pos + 8, end)
-            }
-            pos = end
-            if (kind >= 0x80) break
-        }
-        return if (blocks.isEmpty()) null else name to join(blocks)
+        val blocks = Flac.blocks(sound).first.filter { it.type == Flac.APPLICATION }.map { it.data }
+        val name = names.firstOrNull { name -> blocks.any { it.hasAt(0, name) } } ?: return null
+        return name to join(blocks.filter { it.hasAt(0, name) }.map { it.copyOfRange(4, it.size) })
     }
 
-    fun hasPhoto(sound: ByteArray) = (Wav.isWav(sound) || isFlac(sound)) && find(sound) != null
+    fun hasPhoto(sound: ByteArray) = (Wav.isWav(sound) || Flac.isFlac(sound)) && find(sound) != null
 
     /** Returns the original photo file from a WAV or FLAC made by [sonify]. */
     fun restore(sound: ByteArray, verify: Boolean = true): ByteArray {

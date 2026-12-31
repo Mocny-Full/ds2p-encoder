@@ -114,12 +114,33 @@ class AppTest {
     }
 
     @Test
+    fun convertsFlacBothWays() {
+        act { model.openSource(uri("flac_PCM_16_2.flac")) }
+        assertEquals(FileKind.SOUND, model.kind)
+        compose.onNodeWithText("Make picture").performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.result != null }
+        val picture = File.createTempFile("picture", ".dng").apply { writeBytes(model.result!!.data) }
+        act { model.openSource(Uri.fromFile(picture)) }
+        compose.onNodeWithText("Restore sound").performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.result != null }
+        assertTrue(model.result!!.name.endsWith(".flac"))
+
+        act { model.openSource(uri("photo_jpeg.dng")) }
+        compose.onNodeWithText("Save as FLAC", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("Make sound").performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.result != null }
+        assertEquals("photo_jpeg.flac", model.result!!.name)
+    }
+
+    @Test
     fun showsErrors() {
         act { model.openSource(Uri.fromFile(File("missing"))) }
         assertEquals("The file could not be read.", model.message)
         act { model.selectTab(1) }
-        act { model.openCover(uri("photo_plain.full.flac")) }
-        assertTrue(model.message!!.contains("FLAC"))
+        act { model.openCover(uri("v1_8bit.wav")) }
+        assertTrue(model.space.isNotEmpty())
+        act { model.openCover(Uri.fromFile(File("build.gradle.kts").absoluteFile)) }
+        assertEquals("this is not a supported sound or picture", model.message)
         assertNull(model.cover)
     }
 

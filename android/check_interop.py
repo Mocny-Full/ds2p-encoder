@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import rawpy
+import soundfile
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -40,6 +41,15 @@ for path in sorted(MADE.glob("*")):
     if kind == "encode":
         assert ds2p.decode(data) == original(Path(name).with_suffix(".wav")), path
         assert np.array_equal(raw_pixels(data), dng.read(data)[0]), path
+    elif kind == "flac":  # the same sound as the WAV of that name
+        samples, rate, bits = ds2p.flac.read(data)
+        expected = ds2p.flac.read(original(name))
+        assert np.array_equal(samples, expected[0]) and (rate, bits) == expected[1:], path
+        tags = [soundfile.SoundFile(io.BytesIO(f)).copy_metadata() for f in (data, original(name))]
+        assert tags[0] == tags[1] and tags[0]["title"], path
+    elif kind == "sound":
+        restored, suffix = ds2p.restore_sound(data)
+        assert suffix == ".aiff" and restored == original(Path(name).with_suffix(".aiff")), path
     elif kind == "sonify":
         assert ds2p.restore_photo(data) == original(Path(name).with_suffix(".dng")), path
     elif kind == "hide":
@@ -51,5 +61,5 @@ for path in sorted(MADE.glob("*")):
     else:
         raise SystemExit(f"unexpected file {path}")
     checked += 1
-assert checked >= 20, "run the Kotlin tests first"
+assert checked >= 30, "run the Kotlin tests first"
 print(f"{checked} files from the Kotlin version are fine")

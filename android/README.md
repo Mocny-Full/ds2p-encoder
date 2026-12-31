@@ -3,13 +3,16 @@
 An app with the main functions of `ds2p`. It works offline and needs no
 permissions. Files are interchangeable with the command-line version.
 
-- **Convert**: WAV to DNG picture and back; DNG photo to WAV and back.
-- **Hide**: put a file or text into a WAV, DNG, PNG or JPEG (saved as PNG), with an
-  optional password. Shows the space in 1, 2 and 3-bit mode.
+- **Convert**: sound to DNG picture and back; DNG photo to WAV or FLAC and back.
+- **Hide**: put a file or text into a WAV, FLAC, AIFF, DNG, PNG, JPEG (saved as PNG),
+  MP3 or M4A (saved as WAV), with an optional password. Shows the space in 1, 2 and 3-bit mode.
 - **Reveal**: get it back.
 
-Not included: FLAC output and FLAC as a cover, picture width. A photo can be restored from
-FLAC files made by `ds2p sonify`. Photos must be DNG files with uncompressed or
+Sounds can be WAV, FLAC, AIFF, MP3 or M4A. MP3 and M4A are read by the decoders of
+the phone, so ALAC in M4A usually does not work. Its FLAC files are slightly larger
+than those of the command-line version for some sounds.
+
+Not included: picture width. Photos must be DNG files with uncompressed or
 lossless JPEG data; the command-line version reads more types.
 
 ## Building
@@ -21,6 +24,8 @@ folder in Android Studio. The app needs Android 9 or newer.
 cd android
 gradle :app:assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
 gradle :core:test               # tests of the engine
+gradle :app:testDebugUnitTest   # tests of the screens, without a device
+gradle :app:connectedDebugAndroidTest   # tests on a connected phone or emulator
 ```
 
 ## Structure

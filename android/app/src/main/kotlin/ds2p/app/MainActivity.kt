@@ -101,6 +101,7 @@ private fun ConvertTab(model: MainViewModel) {
 
     var mono by rememberSaveable { mutableStateOf(false) }
     var keepPhoto by rememberSaveable { mutableStateOf(true) }
+    var flac by rememberSaveable { mutableStateOf(false) }
     var rateText by rememberSaveable { mutableStateOf(PhotoSound.DEFAULT_RATE.toString()) }
     val kind = model.kind
     val (description, action) = when (kind) {
@@ -114,6 +115,7 @@ private fun ConvertTab(model: MainViewModel) {
     val rate = rateText.toIntOrNull()
     if (kind == FileKind.PHOTO) {
         SwitchRow(R.string.mono, mono) { mono = it }
+        SwitchRow(R.string.flac, flac) { flac = it }
         SwitchRow(R.string.keep_photo, keepPhoto) { keepPhoto = it }
         OutlinedTextField(
             rateText, { rateText = it.filter(Char::isDigit).take(6) }, Modifier.fillMaxWidth(),
@@ -122,7 +124,7 @@ private fun ConvertTab(model: MainViewModel) {
         )
     }
     if (action != null) {
-        Button({ model.convert(rate ?: PhotoSound.DEFAULT_RATE, mono, keepPhoto) }, enabled = !model.busy && rate != null) {
+        Button({ model.convert(rate ?: PhotoSound.DEFAULT_RATE, mono, keepPhoto, flac) }, enabled = !model.busy && rate != null) {
             Text(stringResource(action))
         }
     }

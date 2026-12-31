@@ -11,11 +11,12 @@ fun interface PictureDecoder {
  */
 internal class Cover(val low: ByteArray, val suffix: String, val build: (ByteArray) -> ByteArray) {
     companion object {
-        fun open(buf: ByteArray, decoder: PictureDecoder?): Cover {
+        fun open(buf: ByteArray, decoder: PictureDecoder?, sounds: SoundDecoder?): Cover {
             if (Wav.isWav(buf)) return wav(buf)
-            if (PhotoSound.isFlac(buf)) {
-                throw Ds2pException("FLAC is not supported in the app; use WAV, or the ds2p command on a computer")
-            }
+            if (Flac.isFlac(buf)) return flac(buf)
+            if (Aiff.isAiff(buf)) return aiff(buf)
+            // Compressed sounds: hiding only works after decoding.
+            if (Sounds.isCompressed(buf)) return wav(Sounds.toWav(buf, sounds))
             if (Tiff.isTiff(buf)) {
                 val tiff = Tiff(buf)
                 if (Tiff.DNG_VERSION in tiff.directories[0]) {
@@ -34,6 +35,26 @@ internal class Cover(val low: ByteArray, val suffix: String, val build: (ByteArr
             val low = ByteArray((info.end - info.start) / step) { buf[info.start + it * step] }
             return Cover(low, ".wav") { new ->
                 buf.copyOf().also { for (i in new.indices) it[info.start + i * step] = new[i] }
+            }
+        }
+
+        private fun aiff(buf: ByteArray): Cover {
+            val info = Aiff.parse(buf)
+            val step = info.sampleBytes
+            val first = info.start + if (info.little) 0 else step - 1
+            val low = ByteArray((info.end - info.start) / step) { buf[first + it * step] }
+            return Cover(low, ".aiff") { new ->
+                buf.copyOf().also { for (i in new.indices) it[first + i * step] = new[i] }
+            }
+        }
+
+        private fun flac(buf: ByteArray): Cover {
+            val pcm = Flac.decode(buf)
+            val tags = Flac.blocks(buf).first.filter { it.type != Flac.STREAMINFO && it.type != Flac.SEEKTABLE }
+            val low = ByteArray(pcm.data.size / pcm.width) { pcm.data[it * pcm.width] }
+            return Cover(low, ".flac") { new ->
+                for (i in new.indices) pcm.data[i * pcm.width] = new[i]
+                Flac.encode(pcm, tags)
             }
         }
 
