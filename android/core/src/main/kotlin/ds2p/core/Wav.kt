@@ -75,20 +75,25 @@ internal class Wav(
         }
 
         /** Builds a 16-bit WAV, optionally followed by another chunk. */
-        fun build16(samples: ByteArray, channels: Int, rate: Int, extra: Pair<String, List<ByteArray>>?): ByteArray {
+        fun build16(samples: ByteArray, channels: Int, rate: Int, extra: Pair<String, List<ByteArray>>?) =
+            build(samples, false, channels, rate.toLong(), 2, extra)
+
+        fun build(
+            samples: ByteArray, float: Boolean, channels: Int, rate: Long, width: Int, extra: Pair<String, List<ByteArray>>?,
+        ): ByteArray {
             val head = ByteArray(44)
             "RIFF".toByteArray().copyInto(head, 0)
             "WAVEfmt ".toByteArray().copyInto(head, 8)
             head.put32(16, 16)
-            head.put16(20, 1)
+            head.put16(20, if (float) 3 else 1)
             head.put16(22, channels)
-            head.put32(24, rate.toLong())
-            head.put32(28, rate.toLong() * channels * 2)
-            head.put16(32, channels * 2)
-            head.put16(34, 16)
+            head.put32(24, rate)
+            head.put32(28, rate * channels * width)
+            head.put16(32, channels * width)
+            head.put16(34, width * 8)
             "data".toByteArray().copyInto(head, 36)
             head.put32(40, samples.size.toLong())
-            val parts = mutableListOf(head, samples)
+            val parts = mutableListOf(head, samples, ByteArray(samples.size and 1))
             if (extra != null) {
                 val size = extra.second.sumOf { it.size }
                 parts += extra.first.toByteArray() + ByteArray(4).also { it.put32(0, size.toLong()) }

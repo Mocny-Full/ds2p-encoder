@@ -11,21 +11,22 @@
     <string name="working">Working…</string>
     <string name="file_line">%1$s (%2$s)</string>
 
-    <string name="convert_intro">Turn a sound (WAV) into a picture (DNG), a DNG photo into sound, and back.</string>
-    <string name="kind_sound">This is a sound. It can be stored as a picture.</string>
+    <string name="convert_intro">Turn a sound (WAV, FLAC, AIFF, MP3, M4A) into a picture (DNG), a DNG photo into sound, and back.</string>
+    <string name="kind_sound">This is a sound. It can be stored as a picture. MP3 and M4A come back as WAV, other sounds in their own format.</string>
     <string name="kind_sound_with_photo">This sound was made from a photo. The original photo can be restored.</string>
     <string name="kind_sound_picture">This picture holds a sound. The original sound can be restored.</string>
     <string name="kind_photo">This is a photo. It can be turned into sound, one sample per pixel.</string>
-    <string name="kind_other">This file cannot be converted. Choose a WAV sound or a DNG picture.</string>
+    <string name="kind_other">This file cannot be converted. Choose a sound or a DNG picture.</string>
     <string name="make_picture">Make picture</string>
     <string name="make_sound">Make sound</string>
     <string name="restore_photo">Restore photo</string>
     <string name="restore_sound">Restore sound</string>
     <string name="mono">Mono. When off, the left half of the photo plays on the left and the right half on the right.</string>
+    <string name="flac">Save as FLAC, which is smaller than WAV and sounds the same.</string>
     <string name="keep_photo">Keep the photo in the sound, so that it can be restored. Anyone you send it to can do that too, and see its location data.</string>
     <string name="rate">Sample rate in Hz</string>
 
-    <string name="hide_intro">Hide a file or text in the lowest bits of a sound (WAV) or picture (DNG, PNG, JPEG).</string>
+    <string name="hide_intro">Hide a file or text in the lowest bits of a sound (WAV, FLAC, AIFF, MP3, M4A) or picture (DNG, PNG, JPEG).</string>
     <string name="cover">Cover: the file to hide in</string>
     <string name="secret">Secret</string>
     <string name="secret_text">Text</string>

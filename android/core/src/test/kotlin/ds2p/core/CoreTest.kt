@@ -64,7 +64,7 @@ class CoreTest {
     @Test
     fun damagedFilesNeverCrash() {
         val random = Random(3)
-        for (name in listOf("pcm16.dng", "photo_jpeg.dng", "photo_plain.dng", "hidden2.png", "pcm16.wav", "photo_plain.full.flac")) {
+        for (name in listOf("pcm16.dng", "photo_jpeg.dng", "photo_plain.dng", "hidden2.png", "pcm16.wav", "photo_plain.full.flac", "aiff_16.aiff", "flac_PCM_16_2.flac")) {
             val file = resource(name)
             repeat(300) {
                 val bad = if (it % 3 == 0) file.copyOf(random.nextInt(file.size)) else file.copyOf()
@@ -75,7 +75,7 @@ class CoreTest {
                 FileKind.of(bad)
                 for (action in listOf<() -> Any>(
                     { SoundPicture.decode(bad) }, { SoundPicture.encode(bad) }, { PhotoSound.sonify(bad) },
-                    { PhotoSound.restore(bad) }, { steg.reveal(bad) }, { steg.hide(bad, byteArrayOf(1)) },
+                    { PhotoSound.restore(bad) }, { Sounds.restore(Sounds.toWav(bad, null)) }, { steg.reveal(bad) }, { steg.hide(bad, byteArrayOf(1)) },
                 )) {
                     try {
                         action()
@@ -168,7 +168,7 @@ class CoreTest {
     @Test
     fun otherPicturesUseThePlatformDecoder() {
         val picture = Picture(200, 100, 3, noise(60_000))
-        val hidden = Steganography { picture }.hide(byteArrayOf(1, 2, 3), "hi".toByteArray())
+        val hidden = Steganography(pictures = { picture }).hide(byteArrayOf(1, 2, 3), "hi".toByteArray())
         assertEquals(".png", hidden.suffix)
         assertEquals("hi", String(steg.reveal(hidden.data).data))
         assertThrows(Ds2pException::class.java) { steg.hide(byteArrayOf(1, 2, 3), byteArrayOf(1)) }
@@ -204,5 +204,94 @@ class CoreTest {
             val jpeg = LosslessJpeg.encode(data, 0, 32, 16, components, bits)
             assertArrayEquals(data, LosslessJpeg.decode(jpeg, 0, jpeg.size).data)
         }
+    }
+
+    private val aiffs = listOf("8", "16", "24", "32", "sowt", "float", "truncated").map { "aiff_$it" }
+    private val flacs = listOf("PCM_S8_1", "PCM_16_2", "PCM_24_2", "PCM_16_6").map { "flac_$it" }
+
+    @Test
+    fun aiffIsRestoredExactly() {
+        for (name in aiffs) {
+            val aiff = resource("$name.aiff")
+            val wav = Sounds.toWav(aiff, null)
+            assertArrayEquals(name, resource("$name.wav"), wav)
+            val picture = SoundPicture.encode(wav)
+            save("sound-$name.dng", picture)
+            val restored = Sounds.restore(SoundPicture.decode(picture))
+            assertEquals(".aiff", restored.suffix)
+            assertArrayEquals(name, aiff, restored.data)
+        }
+    }
+
+    @Test
+    fun flacKeepsSoundAndTags() {
+        for (name in flacs) {
+            val flac = resource("$name.flac")
+            val wav = Sounds.toWav(flac, null)
+            assertArrayEquals(name, resource("$name.wav"), wav)
+            val restored = Sounds.restore(wav)
+            assertEquals(".flac", restored.suffix)
+            save("flac-$name.flac", restored.data)
+            assertArrayEquals(name, wav, Sounds.toWav(restored.data, null))
+        }
+        val restored = Sounds.restore(SoundPicture.decode(resource("flac_picture.dng")))
+        assertArrayEquals(resource("flac_PCM_16_2.wav"), Sounds.toWav(restored.data, null))
+    }
+
+    @Test
+    fun flacHandlesExtremes() {
+        val random = Random(4)
+        for (bits in listOf(8, 16, 24)) for (channels in listOf(1, 2, 3)) for (frames in listOf(0, 1, 3, 5, 4096, 9001)) {
+            val size = frames * channels * bits / 8
+            for (data in listOf(
+                random.nextBytes(size), ByteArray(size), ByteArray(size) { (it / 500).toByte() },
+                ByteArray(size) { if (random.nextInt(9) == 0) 127 else 0 }, ByteArray(size) { if (it % 2 == 0) -128 else 127 },
+            )) {
+                val pcm = Flac.decode(Flac.encode(Pcm(channels, 44100, bits, data)))
+                assertArrayEquals("$bits $channels $frames", data, pcm.data)
+            }
+        }
+        assertThrows(Ds2pException::class.java) { Flac.encode(Pcm(1, 700_000, 16, ByteArray(2))) }
+        // Frame numbers get longer after 127 and 2047.
+        val long = Pcm(1, 44100, 8, ByteArray(4096 * 2100 + 5))
+        assertEquals(long.data.size, Flac.decode(Flac.encode(long)).data.size)
+    }
+
+    @Test
+    fun flacPhotosAreRestored() {
+        val photo = resource("photo_jpeg.dng")
+        val flac = PhotoSound.sonify(photo, flac = true)
+        save("sonify-photo_jpeg.flac", flac)
+        assertArrayEquals(photo, PhotoSound.restore(flac))
+        assertEquals(FileKind.SOUND_WITH_PHOTO, FileKind.of(flac))
+        val wav = PhotoSound.sonify(photo, keepPhoto = false)
+        assertArrayEquals(wav.copyOfRange(44, wav.size), Flac.decode(flac).data)
+    }
+
+    @Test
+    fun hidesInFlacAndAiff() {
+        val secret = resource("secret.wav")
+        for (name in listOf("hidden_flac.flac", "hidden_aiff.aiff")) assertArrayEquals(secret, steg.reveal(resource(name)).data)
+        for (name in listOf("flac_PCM_16_6.flac", "flac_PCM_24_2.flac", "hidden_aiff.aiff")) {
+            val hidden = steg.hide(resource(name), secret, "secret.wav")
+            save("hide-$name", hidden.data)
+            assertArrayEquals(secret, steg.reveal(hidden.data).data)
+            assertArrayEquals(secret, steg.reveal(SoundPicture.encode(Sounds.toWav(hidden.data, null))).data)
+        }
+    }
+
+    @Test
+    fun compressedSoundsUseThePlatformDecoder() {
+        val wav = Sounds.wav16(noise(40_000), 2, 44100)
+        for (start in listOf("ID3", "0000ftypM4A ")) {
+            val file = start.toByteArray() + ByteArray(50)
+            assertEquals(FileKind.SOUND, FileKind.of(file))
+            assertArrayEquals(wav, Sounds.toWav(file) { wav })
+            assertThrows(Ds2pException::class.java) { Sounds.toWav(file, null) }
+            val hidden = Steganography(sounds = { wav }).hide(file, "hi".toByteArray())
+            assertEquals(".wav", hidden.suffix)
+            assertEquals("hi", String(steg.reveal(hidden.data).data))
+        }
+        assertEquals(FileKind.OTHER, FileKind.of("0000ftypheic".toByteArray() + ByteArray(50)))
     }
 }

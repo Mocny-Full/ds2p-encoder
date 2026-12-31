@@ -1,7 +1,7 @@
 # ds2p-encoder
 
 **Direct sound to picture**: stores a WAV file as a DNG raw picture, and turns
-it back into the identical WAV file, byte for byte.
+it back into the identical WAV file, byte for byte. FLAC, AIFF, MP3 and M4A work too.
 
 ## Usage
 
@@ -24,8 +24,22 @@ ds2p sonify photo.dng photo.flac  # same sound, smaller file; also decodable
 - `sonify --rate N` sets the sample rate in Hz (default: 48000).
 - `-f` / `--force` overwrites an existing output file.
 
-From Python: `ds2p.encode(wav_bytes)`, `ds2p.decode(dng_bytes)`
+From Python: `ds2p.encode(sound_bytes)`, `ds2p.decode(dng_bytes)` (always returns
+WAV), `ds2p.restore_sound(dng_bytes)` (returns the file and its type)
 `ds2p.sonify(photo_bytes, rate=48000)` and `ds2p.restore_photo(wav_bytes)`.
+
+## Sound formats
+
+| Input | What `decode` returns |
+|---|---|
+| WAV: 8/16/24/32-bit PCM, 32/64-bit float | the identical file |
+| AIFF and AIFF-C: the same types | the identical file |
+| FLAC: 8, 16 and 24-bit | FLAC with the same sound and tags; it may be compressed differently |
+| MP3, M4A (AAC, ALAC) | WAV: the sound is unpacked first and the original file and its tags are not kept |
+
+Unpacked MP3 and M4A files are much larger. To keep the original file, hide it in a
+picture instead (see below). Give `decode` an output name ending in `.wav` to get
+WAV in any case.
 
 ## How it works
 
@@ -41,8 +55,7 @@ out in time order, left to right and top to bottom:
 - The WAV header, tags and a SHA-256 checksum are kept in the
   `DNGPrivateData` tag.
 
-Supported input: 8/16/24/32-bit PCM and 32/64-bit float WAV, any number of
-channels. Compressed WAV (ADPCM, mu-law, ...) is rejected. The DNG is limited
+Any number of channels is supported. Compressed WAV (ADPCM, mu-law, ...) is rejected. The DNG is limited
 to 4 GB.
 
 Pictures are compressed with lossless JPEG, the standard for DNG, which raw
@@ -91,7 +104,8 @@ ds2p reveal song-hidden.wav              # prints the text
 
 | Cover | Output |
 |---|---|
-| WAV, FLAC | same type |
+| WAV, FLAC, AIFF | same type |
+| MP3, M4A | WAV |
 | DNG made by `ds2p encode` | same type, and it still decodes to a (changed) WAV |
 | camera DNG: 16-bit uncompressed or lossless JPEG | same type |
 | PNG, JPEG, other pictures | PNG with 8 bits per colour, without EXIF data |

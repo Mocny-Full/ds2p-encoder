@@ -15,6 +15,7 @@ import ds2p.core.FileKind
 import ds2p.core.PasswordException
 import ds2p.core.PhotoSound
 import ds2p.core.SoundPicture
+import ds2p.core.Sounds
 import ds2p.core.Steganography
 import java.io.IOException
 import java.text.NumberFormat
@@ -26,7 +27,7 @@ import kotlinx.coroutines.withContext
 class Result(val name: String, val data: ByteArray)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
-    private val steganography = Steganography(::decodePicture)
+    private val steganography = Steganography(::decodePicture, ::decodeSound)
 
     var tab by mutableIntStateOf(0)
         private set
@@ -120,24 +121,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun convert(rate: Int, mono: Boolean, keepPhoto: Boolean) {
+    fun convert(rate: Int, mono: Boolean, keepPhoto: Boolean, flac: Boolean) {
         val file = source ?: return
         val action = kind
         run({
             when (action) {
-                FileKind.SOUND -> Result("${file.stem}.dng", SoundPicture.encode(file.data))
+                FileKind.SOUND -> Result("${file.stem}.dng", picture(file))
                 FileKind.SOUND_WITH_PHOTO -> Result("${file.stem}.dng", PhotoSound.restore(file.data))
-                FileKind.SOUND_PICTURE -> Result("${file.stem}.wav", SoundPicture.decode(file.data))
-                FileKind.PHOTO -> Result("${file.stem}.wav", PhotoSound.sonify(file.data, rate, keepPhoto, mono))
+                FileKind.SOUND_PICTURE -> Sounds.restore(SoundPicture.decode(file.data)).let { Result(file.stem + it.suffix, it.data) }
+                FileKind.PHOTO -> Result(
+                    file.stem + if (flac) ".flac" else ".wav",
+                    PhotoSound.sonify(file.data, rate, keepPhoto, mono, flac),
+                )
                 FileKind.OTHER -> throw Ds2pException(text(R.string.kind_other))
             }
         }) { result = it }
     }
 
+    private fun picture(file: PickedFile) = SoundPicture.encode(Sounds.toWav(file.data, ::decodeSound))
+
     /** For sounds made from a photo, which can also become a picture like any other sound. */
     fun makePicture() {
         val file = source ?: return
-        run({ Result("${file.stem}-sound.dng", SoundPicture.encode(file.data)) }) { result = it }
+        run({ Result("${file.stem}-sound.dng", picture(file)) }) { result = it }
     }
 
     fun openCover(uri: Uri) {

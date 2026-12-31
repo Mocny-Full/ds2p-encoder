@@ -17,7 +17,7 @@ from typing import Optional
 
 import numpy as np
 
-from . import dng, wav
+from . import dng, sounds, wav
 from .errors import ChecksumError, Ds2pError, NoSoundError
 
 MAGIC = b"ds2p\0"
@@ -58,12 +58,13 @@ def _from_words(words: np.ndarray, kind: str, width: int, version: int) -> bytes
     return raw.tobytes()
 
 
-def encode(wav_bytes: bytes, width: Optional[int] = None, preview: bool = True) -> bytes:
-    """Convert a WAV file to a DNG file.
+def encode(sound: bytes, width: Optional[int] = None, preview: bool = True) -> bytes:
+    """Convert a sound (WAV, FLAC, AIFF, MP3 or M4A) to a DNG file.
 
     `width` is the picture width in pixels, rounded up to a multiple of 16.
     Without `preview`, the file is slightly smaller but file browsers show nothing.
     """
+    wav_bytes = sounds.to_wav(sound)
     info = wav.parse(wav_bytes)
     words = _to_words(
         wav_bytes[info.start : info.end], info.kind, info.channels, info.sample_bytes
@@ -109,7 +110,7 @@ def encode(wav_bytes: bytes, width: Optional[int] = None, preview: bool = True) 
 
 
 def decode(dng_bytes: bytes, verify: bool = True) -> bytes:
-    """Restore the WAV file from a DNG made by `encode`.
+    """Restore the sound from a DNG made by `encode`, as WAV.
 
     Raises ChecksumError if the result differs from the original, unless
     `verify` is false (useful for listening to a picture edited on purpose).
@@ -141,3 +142,8 @@ def decode(dng_bytes: bytes, verify: bool = True) -> bytes:
     if verify and hashlib.sha256(result).hexdigest() != checksum:
         raise ChecksumError("the picture was modified: sound differs from the original")
     return result
+
+
+def restore_sound(dng_bytes: bytes, verify: bool = True):
+    """Like `decode`, but return (file, suffix) in the original format if it was lossless."""
+    return sounds.restore(decode(dng_bytes, verify))

@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 import test_ds2p as sounds  # noqa: E402
+import test_sounds as formats  # noqa: E402
 import test_steg as covers  # noqa: E402
 
 import ds2p  # noqa: E402
@@ -64,3 +65,20 @@ save("hidden2.png", ds2p.hide(covers.picture(size=(150, 100)), tone, "secret.wav
 save("hidden3.dng", ds2p.hide(photos["photo_jpeg"], tone, "secret.wav", 3).data)
 save("hidden_password.wav",
      ds2p.hide(sounds.make_wav(sounds.tone(9000)), tone, "secret.wav", password="zażółć").data)
+
+for name, aiff in formats.AIFFS.items():
+    save(f"aiff_{name}.aiff", aiff)
+    save(f"aiff_{name}.wav", ds2p.sounds.to_wav(aiff))
+for subtype, channels in (("PCM_S8", 1), ("PCM_16", 2), ("PCM_24", 2), ("PCM_16", 6)):
+    flac = formats.make_flac(subtype, channels)
+    save(f"flac_{subtype}_{channels}.flac", flac)
+    save(f"flac_{subtype}_{channels}.wav", ds2p.sounds.to_wav(flac))
+save("flac_picture.dng", ds2p.encode(formats.make_flac()))
+save("hidden_flac.flac", ds2p.hide(formats.make_flac(), tone, "secret.wav").data)
+save("hidden_aiff.aiff", ds2p.hide(formats.make_aiff(sounds.noise(60000), 2, 16), tone, "secret.wav", 2).data)
+
+ASSETS = ROOT / "android/app/src/androidTest/assets"
+ASSETS.mkdir(parents=True, exist_ok=True)
+for channels in ("mono", "stereo"):
+    (ASSETS / f"{channels}.mp3").write_bytes(formats.make_compressed("mp3", "libmp3lame", channels))
+    (ASSETS / f"{channels}.m4a").write_bytes(formats.make_compressed("ipod", "aac", channels))

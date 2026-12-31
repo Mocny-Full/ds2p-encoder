@@ -1,7 +1,7 @@
 package ds2p.core
 
 /** Hides any file or text in the lowest bits of a sound or picture. See steg.py for the format. */
-class Steganography(private val decoder: PictureDecoder? = null) {
+class Steganography(private val pictures: PictureDecoder? = null, private val sounds: SoundDecoder? = null) {
     /** [suffix] is the type of the new file [data]; [used] and [space] are in bytes. */
     class Hidden(val data: ByteArray, val suffix: String, val bits: Int, val used: Int, val space: Int)
 
@@ -18,7 +18,7 @@ class Steganography(private val decoder: PictureDecoder? = null) {
 
     /** Returns how many bytes can be hidden in a cover, for each number of bits. */
     fun space(cover: ByteArray): Map<Int, Int> {
-        val samples = Cover.open(cover, decoder).low.size
+        val samples = Cover.open(cover, pictures, sounds).low.size
         return MODES.associateWith { capacity(samples, it) }
     }
 
@@ -36,7 +36,7 @@ class Steganography(private val decoder: PictureDecoder? = null) {
             content = Crypt.encrypt(join(listOf(byteArrayOf(packing.toByte()), content)), password)
             packing = ENCRYPTED
         }
-        val opened = Cover.open(cover, decoder)
+        val opened = Cover.open(cover, pictures, sounds)
         val low = opened.low
         val fitting = MODES.firstOrNull { low.size >= HEADER_SAMPLES && content.size <= capacity(low.size, it) }
         if (fitting == null || (bits != null && bits < fitting)) {
@@ -61,7 +61,7 @@ class Steganography(private val decoder: PictureDecoder? = null) {
 
     /** Returns what [hide] has hidden. Throws [PasswordException] if the password is missing or wrong. */
     fun reveal(carrier: ByteArray, password: String? = null): Secret {
-        val low = Cover.open(carrier, decoder).low
+        val low = Cover.open(carrier, pictures, sounds).low
         val nothing = Ds2pException("nothing is hidden in this file, or it was changed afterwards")
         if (low.size < HEADER_SAMPLES) throw nothing
         val header = get(low, 0, HEADER, 1)
