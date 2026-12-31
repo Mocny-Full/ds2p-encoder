@@ -181,6 +181,7 @@ class AppTest {
         }
     }
 
+    /** One test for everything about sharing, because FileProvider remembers the folders of the first test. */
     @Test
     fun sharesResults() {
         act { model.openSource(uri("flac_PCM_16_2.flac")) }
@@ -189,10 +190,8 @@ class AppTest {
         compose.onNodeWithText("Share").performScrollTo().performClick()
         compose.waitUntil(20_000) { !model.busy }
         compose.waitForIdle()
-        assertEquals(Intent.ACTION_CHOOSER, shadowOf(compose.activity).nextStartedActivity.action)
-
-        // In tests the model can hold the application of an earlier test, whose files are elsewhere.
-        val chooser = compose.activity.shareIntent(model.result!!)
+        val chooser = shadowOf(compose.activity).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
         val send = IntentCompat.getParcelableExtra(chooser, Intent.EXTRA_INTENT, Intent::class.java)!!
         val uri = IntentCompat.getParcelableExtra(send, Intent.EXTRA_STREAM, Uri::class.java)!!
         val resolver = compose.activity.contentResolver

@@ -66,12 +66,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import ds2p.core.FileKind
 import ds2p.core.PhotoSound
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
-    private val model: MainViewModel by viewModels()
+    // The default factory keeps the first application forever, which breaks tests, as each has its own.
+    private val model: MainViewModel by viewModels { viewModelFactory { initializer { MainViewModel(application) } } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
