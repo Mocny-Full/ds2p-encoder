@@ -7,7 +7,7 @@ from . import steg
 from .codec import ChecksumError, decode, encode
 from .errors import Ds2pError, NoSoundError, PasswordError
 from .flac import is_flac
-from .photo import DEFAULT_RATE, restore_photo, sonify
+from .photo import DEFAULT_RATE, photo_suffix, restore_photo, sonify
 from .sounds import restore
 from .wav import is_wav
 
@@ -18,8 +18,8 @@ def main(argv=None) -> int:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     enc = commands.add_parser("encode", help="sound (WAV, FLAC, AIFF, MP3, M4A) -> DNG")
-    dec = commands.add_parser("decode", help="file made by ds2p -> the original sound or DNG")
-    son = commands.add_parser("sonify", help="any DNG photo -> WAV or FLAC, one sample per pixel")
+    dec = commands.add_parser("decode", help="file made by ds2p -> the original sound or photo")
+    son = commands.add_parser("sonify", help="photo (DNG, JPEG, PNG) -> WAV or FLAC, one sample per pixel")
     son.add_argument("--sound-only", action="store_true",
                      help="leave the photo out of the sound; it cannot be decoded")
     for sub, suffix in ((enc, ".dng"), (dec, None), (son, ".wav")):
@@ -63,7 +63,7 @@ def main(argv=None) -> int:
             args.suffix = ".flac" if flac else ".wav"
         elif is_wav(source) or is_flac(source):
             result = restore_photo(source, verify=not args.no_verify)
-            args.suffix = ".dng"
+            args.suffix = photo_suffix(result)
         else:
             result, args.suffix = decode(source, verify=not args.no_verify), ".wav"
             if output is None or output.suffix.lower() != ".wav":

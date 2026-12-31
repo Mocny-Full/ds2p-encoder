@@ -51,7 +51,8 @@ for path in sorted(MADE.glob("*")):
         restored, suffix = ds2p.restore_sound(data)
         assert suffix == ".aiff" and restored == original(Path(name).with_suffix(".aiff")), path
     elif kind == "sonify":
-        assert ds2p.restore_photo(data) == original(Path(name).with_suffix(".dng")), path
+        photo = ds2p.restore_photo(data)
+        assert photo == original(Path(name).with_suffix(ds2p.photo.photo_suffix(photo))), path
     elif kind == "hide":
         secret = ds2p.reveal(data, "zażółć")
         assert secret == (original("secret.wav"), "secret.wav"), path

@@ -15,6 +15,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 import test_ds2p as sounds  # noqa: E402
 import test_sounds as formats  # noqa: E402
+import test_pictures as pictures  # noqa: E402
 import test_steg as covers  # noqa: E402
 
 import ds2p  # noqa: E402
@@ -82,3 +83,8 @@ ASSETS.mkdir(parents=True, exist_ok=True)
 for channels in ("mono", "stereo"):
     (ASSETS / f"{channels}.mp3").write_bytes(formats.make_compressed("mp3", "libmp3lame", channels))
     (ASSETS / f"{channels}.m4a").write_bytes(formats.make_compressed("ipod", "aac", channels))
+
+for name in ("rgb", "alpha", "grey", "palette", "jpeg"):
+    file = pictures.PICTURES[name]
+    save(f"picture_{name}{ds2p.photo.photo_suffix(file)}", file)
+    save(f"picture_{name}.wav", ds2p.sonify(file, keep_photo=False))

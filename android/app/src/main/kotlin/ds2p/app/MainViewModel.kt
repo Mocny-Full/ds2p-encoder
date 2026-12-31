@@ -170,11 +170,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         run({
             when (action) {
                 FileKind.SOUND -> Result("${file.stem}.dng", picture(file), exact = true)
-                FileKind.SOUND_WITH_PHOTO -> Result("${file.stem}.dng", PhotoSound.restore(file.data))
+                FileKind.SOUND_WITH_PHOTO -> PhotoSound.restore(file.data).let { Result(file.stem + PhotoSound.suffix(it), it) }
                 FileKind.SOUND_PICTURE -> Sounds.restore(SoundPicture.decode(file.data)).let { Result(file.stem + it.suffix, it.data) }
                 FileKind.PHOTO -> Result(
                     file.stem + if (flac) ".flac" else ".wav",
-                    PhotoSound.sonify(file.data, rate, keepPhoto, mono, flac),
+                    PhotoSound.sonify(file.data, rate, keepPhoto, mono, flac, ::decodePicture),
                     exact = keepPhoto,
                 )
                 FileKind.OTHER -> throw Ds2pException(text(R.string.kind_other))

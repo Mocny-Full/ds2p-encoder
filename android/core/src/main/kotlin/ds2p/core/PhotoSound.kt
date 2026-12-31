@@ -7,7 +7,7 @@ import java.util.zip.Inflater
 import kotlin.math.abs
 import kotlin.math.round
 
-/** Turns the sensor data of a DNG photo into sound, and gets the photo back. See photo.py. */
+/** Turns a photo into sound (a DNG from its sensor data), and gets the photo back. See photo.py. */
 object PhotoSound {
     const val DEFAULT_RATE = 48000
     private const val MAX_RATE = 768000
@@ -17,23 +17,16 @@ object PhotoSound {
     /**
      * Converts a photo to a 16-bit WAV or [flac], one sample per pixel. Its left half is the left channel, or with
      * [mono] whole rows play one after another. The sound carries the photo itself if [keepPhoto].
+     * JPEG and rare kinds of PNG need the [decoder] of the platform.
      */
     fun sonify(
         photo: ByteArray, rate: Int = DEFAULT_RATE, keepPhoto: Boolean = true, mono: Boolean = false, flac: Boolean = false,
+        decoder: PictureDecoder? = null,
     ): ByteArray {
         if (rate !in 1..MAX_RATE) throw Ds2pException("sample rate must be between 1 and $MAX_RATE")
-        val tiff = Tiff(photo)
-        if (Tiff.DNG_VERSION !in tiff.directories[0]) throw Ds2pException("not a DNG file")
-        val raw = RawImage(tiff)
-        val pixels = raw.pixels()
-        val (top, left, bottom, right) = raw.activeArea()
-        val colours = minOf(raw.samples, 3)
-        fun brightness(y: Int, x: Int): Float {
-            val at = (y * raw.width + x) * raw.samples
-            var sum = 0
-            for (c in 0 until colours) sum += pixels[at + c].toInt() and 0xFFFF
-            return sum.toFloat() / colours
-        }
+        val source = if (isPicture(photo)) fromPicture(photo, decoder) else fromSensor(photo)
+        val (top, left, bottom, right) = source.area
+        fun brightness(y: Int, x: Int) = source.brightness(y, x)
 
         val channels = if (mono) 1 else 2
         val half = if (mono) right - left else (right - left + 1) / 2 // an odd middle column is in both
@@ -69,6 +62,44 @@ object PhotoSound {
         }
         return Flac.encode(Pcm(channels, rate, 16, samples), blocks)
     }
+
+    /** The used area (top, left, bottom, right) and the brightness of the pixel in a row and column. */
+    private class Source(val area: List<Int>, val brightness: (Int, Int) -> Float)
+
+    private fun fromSensor(photo: ByteArray): Source {
+        val tiff = Tiff(photo)
+        if (Tiff.DNG_VERSION !in tiff.directories[0]) throw Ds2pException("not a DNG file")
+        val raw = RawImage(tiff)
+        val pixels = raw.pixels()
+        val colours = minOf(raw.samples, 3)
+        return Source(raw.activeArea()) { y, x ->
+            val at = (y * raw.width + x) * raw.samples
+            var sum = 0
+            for (c in 0 until colours) sum += pixels[at + c].toInt() and 0xFFFF
+            sum.toFloat() / colours
+        }
+    }
+
+    private fun fromPicture(photo: ByteArray, decoder: PictureDecoder?): Source {
+        val picture = (if (Png.isPng(photo)) Png.read(photo) else null) ?: decoder?.decode(photo)
+            ?: throw Ds2pException("this picture cannot be read")
+        val step = picture.channels
+        val colours = if (picture.hasAlpha) step - 1 else step
+        return Source(listOf(0, 0, picture.height, picture.width)) { y, x ->
+            val at = (y * picture.width + x) * step
+            var sum = 0
+            for (c in 0 until colours) sum += picture.data.u8(at + c)
+            sum.toFloat() / colours
+        }
+    }
+
+    private fun isJpeg(file: ByteArray) = file.size > 3 && file.u16(0, true) == 0xFFD8 && file.u8(2) == 0xFF
+
+    /** Tells JPEG and PNG from raw photos. */
+    internal fun isPicture(file: ByteArray) = isJpeg(file) || Png.isPng(file)
+
+    /** The file type of a restored photo. */
+    fun suffix(photo: ByteArray) = if (isJpeg(photo)) ".jpg" else if (Png.isPng(photo)) ".png" else ".dng"
 
     private fun pack(photo: ByteArray): Pair<String, List<ByteArray>> {
         val packed = deflate(photo)

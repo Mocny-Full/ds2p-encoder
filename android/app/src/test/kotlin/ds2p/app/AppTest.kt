@@ -257,6 +257,28 @@ class AppTest {
     }
 
     @Test
+    fun convertsJpegAndPng() {
+        for (name in listOf("picture_jpeg.jpg", "picture_palette.png", "picture_rgb.png")) {
+            act { model.openSource(uri(name)) }
+            compose.onNodeWithText("Make sound").performScrollTo().performClick()
+            compose.waitUntil(20_000) { model.result != null }
+            // Close to Python: JPEG decoders round differently.
+            val expected = resource(name.substringBefore('.') + ".wav")
+            val sound = model.result!!.data
+            fun sample(file: ByteArray, i: Int) = (file[44 + 2 * i].toInt() and 0xFF) or (file[45 + 2 * i].toInt() shl 8)
+            val count = (expected.size - 44) / 2
+            val difference = (0 until count).sumOf { abs(sample(expected, it) - sample(sound, it)) } / count
+            assertTrue("$name $difference", difference < 600)
+            val file = File.createTempFile("sound", ".wav").apply { writeBytes(sound) }
+            act { model.openSource(Uri.fromFile(file)) }
+            compose.onNodeWithText("Restore photo").performScrollTo().performClick()
+            compose.waitUntil(20_000) { model.result != null }
+            assertArrayEquals(resource(name), model.result!!.data)
+            assertEquals(name.substringAfter('.'), model.result!!.name.substringAfterLast('.'))
+        }
+    }
+
+    @Test
     fun showsErrors() {
         act { model.openSource(Uri.fromFile(File("missing"))) }
         assertEquals("The file could not be read.", model.message)

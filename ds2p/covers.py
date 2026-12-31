@@ -87,7 +87,8 @@ def _open_image(buf):
 
     try:
         with Image.open(io.BytesIO(buf)) as image:
-            if getattr(image, "n_frames", 1) > 1:
+            # Phones store extra pictures, e.g. for HDR, after the main one (MPO).
+            if getattr(image, "n_frames", 1) > 1 and image.format != "MPO":
                 raise Ds2pError("animated or multi-page pictures cannot be used as cover")
             profile = image.info.get("icc_profile")
             image = ImageOps.exif_transpose(image)
