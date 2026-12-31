@@ -19,8 +19,6 @@ import ds2p.core.DirectSound
 import ds2p.core.Ds2pException
 import ds2p.core.FileKind
 import ds2p.core.PhotoSound
-import ds2p.core.Picture
-import ds2p.core.Png
 import ds2p.core.SoundPicture
 import ds2p.core.SoundView
 import ds2p.core.Sounds
@@ -55,6 +53,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var result by mutableStateOf<Result?>(null)
         private set
     var preview by mutableStateOf<ResultPreview?>(null)
+        private set
+
+    /** The same recording as a picture and as a sound; one of them is the [result]. */
+    var forms by mutableStateOf<List<Result>>(emptyList())
         private set
 
     /** A file from another app, until the user has chosen what to do with it. */
@@ -118,7 +120,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** The sound of the microphone as a picture. */
     var heard by mutableStateOf<Bitmap?>(null)
         private set
-    private var heardPicture: Picture? = null
+
+    /** The sound of the microphone since [listen], at most the last [LONGEST_RECORDING] samples. */
+    private var recording = ArrayDeque<ShortArray>()
 
     /** The picture that is being received, as far as it has arrived. */
     var emerging by mutableStateOf<Bitmap?>(null)
@@ -141,9 +145,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun clearOutcome() {
         message = null
         result = null
+        forms = emptyList()
         revealedText = null
+        clearPreview()
+    }
+
+    private fun clearPreview() {
         (preview as? ResultPreview.Sound)?.player?.release()
         preview = null
+    }
+
+    /** Shows another one of the [forms]. */
+    fun showForm(form: Result) {
+        if (busy || form === result) return
+        clearPreview()
+        finish(form)
     }
 
     override fun onCleared() = clearOutcome()
@@ -177,17 +193,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val view = SoundView()
         var seen = 0 // how much of a file was shown last
         var drawn = 0L
+        val recorded = ArrayDeque<ShortArray>()
+        var length = 0
         startLive({
             listening = true
+            recording = recorded
             var file: AirReceiver.File? = null
             getApplication<Application>().listen { samples, count ->
                 file = receiver.add(samples, count).firstOrNull()
                 val level = loudness(samples, count)
                 val progress = receiver.progress
                 view.add(samples, count)
+                recorded += samples.copyOf(count)
+                length += count
+                while (length > LONGEST_RECORDING) length -= recorded.removeFirst().size
                 val now = System.nanoTime() / 1_000_000
-                val picture = if (now - drawn >= 200) view.picture().also { drawn = now } else null
-                val bitmap = picture?.let(::bitmap)
+                val bitmap = if (now - drawn >= 200) bitmap(view.picture()).also { drawn = now } else null
                 var part: Bitmap? = null
                 if (progress != null && file == null && progress.received != seen) {
                     seen = progress.received
@@ -196,10 +217,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     loudness = level
                     arriving = progress
-                    if (bitmap != null) {
-                        heard = bitmap
-                        heardPicture = picture
-                    }
+                    if (bitmap != null) heard = bitmap
                     if (part != null) emerging = part
                 }
                 file == null
@@ -214,16 +232,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             loudness = 0f
             arriving = null
             heard = null
-            heardPicture = null
             emerging = null
         }
     }
 
-    /** Stops to listen and offers the last picture of the sound. */
+    /** Stops to listen and makes a picture of the recording, which turns back into exactly the same sound. */
     fun stopListening() {
-        val picture = heardPicture
-        stopLive()
-        if (picture != null) finish(Result(text(R.string.heard_file), Png.write(picture)))
+        val last = live
+        val recorded = recording
+        viewModelScope.launch {
+            last?.cancelAndJoin() // it must not add anything any more
+            recording = ArrayDeque()
+            if (recorded.isEmpty() || result != null) return@launch // a file has just arrived
+            run({
+                val bytes = ByteArray(recorded.sumOf { it.size } * 2)
+                var at = 0
+                while (recorded.isNotEmpty()) for (sample in recorded.removeFirst()) {
+                    bytes[at++] = sample.toByte()
+                    bytes[at++] = (sample.toInt() shr 8).toByte()
+                }
+                val picture = SoundPicture.encode(Sounds.wav16(bytes, 1, AirSender.RATE))
+                // The sound is taken from the picture, not from the recording.
+                val name = text(R.string.recording)
+                listOf(Result("$name.dng", picture, exact = true), Result("$name.wav", SoundPicture.decode(picture), exact = true))
+            }) {
+                forms = it
+                message = text(R.string.recorded)
+                finish(it[0])
+            }
+        }
     }
 
     private fun decodeBeginning(data: ByteArray): Bitmap? = try {
@@ -488,3 +525,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }, keepResult = true, done = open)
     }
 }
+
+/** Ten minutes, or less if this phone has too little memory to make the picture, which takes 16 bytes per sample. */
+private val LONGEST_RECORDING = minOf(600L * AirSender.RATE, Runtime.getRuntime().maxMemory() / 20).toInt()

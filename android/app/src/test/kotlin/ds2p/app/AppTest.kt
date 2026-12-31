@@ -30,6 +30,7 @@ import androidx.test.core.app.ActivityScenario
 import ds2p.core.AirReceiver
 import ds2p.core.AirSender
 import ds2p.core.FileKind
+import ds2p.core.SoundPicture
 import ds2p.core.Speed
 import ds2p.core.Steganography
 import java.io.ByteArrayOutputStream
@@ -238,12 +239,14 @@ class AppTest {
 
     @Test
     fun showsPicturesWhileListening() {
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(5000, 0) }
         shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
         // First a sound that is no file, but a picture: a bright disc.
         var time = 0
         var piece = ShortArray(0)
         var at = 0
         var left = Int.MAX_VALUE
+        val heard = ByteArrayOutputStream()
         val sender = AirSender(resource("picture_rgb.png"), "photo.png", Speed.FAST)
         @Suppress("DEPRECATION")
         ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
@@ -260,6 +263,8 @@ class AppTest {
                         at = 1
                         piece[0]
                     } else 0
+                    heard.write(data[offset + i].toInt())
+                    heard.write(data[offset + i].toInt() shr 8)
                 }
                 return size
             }
@@ -275,9 +280,47 @@ class AppTest {
         screenshot("live-emerging")
         assertNull(model.result)
         compose.onNodeWithText("Stop").performScrollTo().performClick()
-        compose.waitUntil(5_000) { !model.listening && model.preview != null }
-        assertEquals("heard.png", model.result!!.name)
+        waitWithLooper { !model.listening && model.preview != null }
         assertNull(model.emerging)
+
+        // The picture holds exactly what the microphone heard.
+        assertEquals("recording.dng", model.result!!.name)
+        val sound = SoundPicture.decode(model.result!!.data)
+        val expected = heard.toByteArray()
+        assertTrue(sound.size - 44 in expected.size - 8192..expected.size) // the last piece may be too late
+        assertArrayEquals(expected.copyOf(sound.size - 44), sound.copyOfRange(44, sound.size))
+        screenshot("live-recorded")
+        compose.onNodeWithText("Sound").performScrollTo().performClick()
+        waitWithLooper { model.preview is ResultPreview.Sound } // it can be played
+        assertEquals("recording.wav", model.result!!.name)
+        assertArrayEquals(sound, model.result!!.data)
+        compose.onNodeWithText("Picture").performScrollTo().performClick()
+        waitWithLooper { model.preview is ResultPreview.Image }
+        assertEquals("recording.dng", model.result!!.name)
+    }
+
+    @Test
+    fun keepsTheRecordingWhenTheAppIsLeft() {
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        var reads = 0
+        @Suppress("DEPRECATION")
+        ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
+            override fun readInShortArray(data: ShortArray, offset: Int, size: Int, blocking: Boolean): Int {
+                Thread.sleep(5)
+                for (i in 0 until size) data[offset + i] = (i * 3).toShort()
+                reads++
+                return size
+            }
+        })
+        act { model.selectTab(3) }
+        act { model.listen() }
+        waitWithLooper { reads > 5 }
+        compose.onNodeWithText("Convert").assertIsNotEnabled()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitWithLooper { model.preview != null }
+        assertFalse(model.listening)
+        assertEquals("recording.dng", model.result!!.name)
     }
 
     @Test

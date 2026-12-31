@@ -107,7 +107,7 @@ private fun App(model: MainViewModel) {
     Column(Modifier.safeDrawingPadding().imePadding()) {
         PrimaryTabRow(model.tab) {
             listOf(R.string.tab_convert, R.string.tab_hide, R.string.tab_reveal, R.string.tab_live).forEachIndexed { index, title ->
-                Tab(model.tab == index, { model.selectTab(index) }, enabled = !model.busy, text = { Text(stringResource(title)) })
+                Tab(model.tab == index, { model.selectTab(index) }, enabled = !model.busy && !model.listening, text = { Text(stringResource(title)) })
             }
         }
         Column(
@@ -300,7 +300,7 @@ private fun LiveTab(model: MainViewModel) {
     val context = LocalContext.current
     val permission = rememberLauncherForActivityResult(RequestPermission()) { if (it) model.listen() else model.denyMicrophone() }
     // Android gives no sound from the microphone to apps in the background.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { model.stopLive() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (model.listening) model.stopListening() else model.stopLive() }
     val view = LocalView.current
     val active = model.listening || model.sent != null
     DisposableEffect(active) {
@@ -372,6 +372,13 @@ private fun Outcome(model: MainViewModel) {
     model.revealedText?.let {
         Text(stringResource(R.string.revealed_text), style = MaterialTheme.typography.titleMedium)
         SelectionContainer { Text(it) }
+    }
+    if (model.forms.isNotEmpty()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            for ((form, title) in model.forms.zip(listOf(R.string.form_picture, R.string.form_sound))) {
+                Choice(stringResource(title), form === model.result) { model.showForm(form) }
+            }
+        }
     }
     val launcher = rememberLauncherForActivityResult(SaveDocument()) { it?.let(model::save) }
     model.result?.let { result ->

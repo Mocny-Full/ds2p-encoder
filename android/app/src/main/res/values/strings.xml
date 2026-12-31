@@ -87,7 +87,7 @@
     <string name="error_share">The file could not be shared.</string>
     <string name="error_write">The file could not be saved.</string>
 
-    <string name="live_intro">Send any file to another phone as sound. It arrives exactly as it was: errors are repaired and lost parts are sent again.</string>
+    <string name="live_intro">Record sound as a picture that turns back into the same sound. Or send any file to another phone as sound. It arrives exactly as it was: errors are repaired and lost parts are sent again.</string>
     <string name="receive">Receive</string>
     <string name="listen">Listen</string>
     <string name="stop">Stop</string>
@@ -95,7 +95,10 @@
     <string name="arriving">Receiving: %1$d of %2$d parts</string>
     <string name="emerging">The picture that is arriving</string>
     <string name="heard">What the microphone hears, as a picture:</string>
-    <string name="heard_file">heard.png</string>
+    <string name="recording">recording</string>
+    <string name="recorded">This picture is the recorded sound. It can be turned back into exactly the same sound at any time, here or with Convert.</string>
+    <string name="form_picture">Picture</string>
+    <string name="form_sound">Sound</string>
     <string name="arrived">The file has arrived and is complete. The other phone can stop.</string>
     <string name="microphone_denied">Receiving needs the microphone. If Android does not ask again, allow it in the settings of this app.</string>
     <string name="error_microphone">The microphone cannot be used. Another app may be using it.</string>

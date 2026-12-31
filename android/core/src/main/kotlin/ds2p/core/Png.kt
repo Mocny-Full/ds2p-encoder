@@ -16,7 +16,7 @@ class Picture(val width: Int, val height: Int, val channels: Int, val data: Byte
  * Exact PNG reading and writing. Platform decoders may convert colours or transparency, which would
  * destroy data in the lowest bits.
  */
-object Png {
+internal object Png {
     private val SIGNATURE = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
     private val KEPT = setOf("iCCP", "sRGB", "gAMA", "cHRM", "pHYs")
     private val CHANNELS = mapOf(0 to 1, 2 to 3, 4 to 2, 6 to 4)
