@@ -8,10 +8,10 @@ version = "0.1.0"
 description = "Direct sound to picture: store WAV audio losslessly as a DNG raw image"
 readme = "README.md"
 requires-python = ">=3.9"
-dependencies = ["numpy"]
+dependencies = ["numpy", "rawpy"]
 
 [project.optional-dependencies]
-test = ["pytest", "rawpy"]
+test = ["pytest", "tifffile", "imagecodecs"]
 
 [project.scripts]
 ds2p = "ds2p.cli:main"

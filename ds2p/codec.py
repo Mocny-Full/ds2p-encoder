@@ -18,7 +18,7 @@ from typing import Optional
 import numpy as np
 
 from . import dng, wav
-from .errors import ChecksumError, Ds2pError
+from .errors import ChecksumError, Ds2pError, NoSoundError
 
 MAGIC = b"ds2p\0"
 VERSION = 1
@@ -100,7 +100,7 @@ def decode(dng_bytes: bytes, verify: bool = True) -> bytes:
     """
     pixels, private = dng.read(dng_bytes)
     if not private.startswith(MAGIC):
-        raise Ds2pError("this DNG contains no ds2p sound data")
+        raise NoSoundError()
     try:
         at = len(MAGIC) + 4
         size = struct.unpack_from("<I", private, len(MAGIC))[0]

@@ -3,8 +3,10 @@ import struct
 
 import numpy as np
 import pytest
+import rawpy
+import tifffile
 
-from ds2p import ChecksumError, Ds2pError, decode, dng, encode
+from ds2p import ChecksumError, Ds2pError, decode, dng, encode, sonify
 from ds2p.cli import main
 
 
@@ -86,8 +88,74 @@ def test_cli(tmp_path, capsys):
 
 @pytest.mark.parametrize("frames", [1, 100_000])
 def test_opens_in_libraw(frames):
-    rawpy = pytest.importorskip("rawpy")
     picture = encode(make_wav(noise(frames * 4), channels=2))
     with rawpy.imread(io.BytesIO(picture)) as raw:
         assert np.array_equal(raw.raw_image, dng.read(picture)[0])
         assert raw.postprocess().shape[:2] == raw.raw_image.shape
+
+
+def make_photo(pixels, compression=None):
+    """A camera-style DNG: Bayer mosaic (2-D pixels) or linear colour (3-D)."""
+    tags = [
+        (50706, 1, 4, b"\1\4\0\0", True),
+        (50708, 2, 0, "Test Camera", True),
+        (50721, 10, 9, (1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1), True),
+        (50728, 5, 3, (1, 1, 1, 1, 1, 1), True),
+        (50717, 4, 1, 65535, True),
+    ]
+    if pixels.ndim == 2:
+        photometric = "cfa"
+        tags += [(33421, 3, 2, (2, 2), True), (33422, 1, 4, b"\0\1\1\2", True)]
+    else:
+        photometric = "linear_raw"
+    out = io.BytesIO()
+    tifffile.imwrite(out, pixels, photometric=photometric, compression=compression,
+                     compressionargs={"lossless": True} if compression else None,
+                     tile=(128, 128), extratags=tags, metadata=None,
+                     **({"planarconfig": "contig"} if pixels.ndim == 3 else {}))
+    return out.getvalue()
+
+
+def samples_of(wav):
+    assert wav[:4] == b"RIFF" and struct.unpack_from("<I", wav, 4)[0] == len(wav) - 8
+    return np.frombuffer(wav[44:], "<i2").astype(int)
+
+
+def expected_sound(pixels):
+    centred = pixels.astype(float).ravel() - pixels.mean()
+    return centred * 32767 / np.abs(centred).max()
+
+
+@pytest.mark.parametrize("compression", [None, "jpeg"])
+def test_sonify_sensor_photo(compression):
+    pixels = np.random.default_rng(2).integers(500, 60000, (256, 384), np.uint16)
+    wav = sonify(make_photo(pixels, compression), rate=22050)
+    assert struct.unpack_from("<I", wav, 24)[0] == 22050
+    assert np.abs(samples_of(wav) - expected_sound(pixels)).max() <= 1
+
+
+def test_sonify_colour_photo():
+    pixels = np.random.default_rng(3).integers(0, 65535, (256, 384, 3), np.uint16)
+    wav = sonify(make_photo(pixels))
+    assert np.abs(samples_of(wav) - expected_sound(pixels.mean(axis=2))).max() <= 1
+
+
+def test_sonify_flat_photo_is_silent():
+    assert not samples_of(sonify(make_photo(np.full((256, 384), 900, np.uint16)))).any()
+
+
+def test_sonify_rejects_bad_input():
+    with pytest.raises(Ds2pError):
+        sonify(b"not a photo")
+    with pytest.raises(Ds2pError):
+        sonify(make_photo(np.zeros((256, 384), np.uint16)), rate=0)
+
+
+def test_sonify_cli(tmp_path, capsys):
+    photo = tmp_path / "p.dng"
+    pixels = np.arange(256 * 384).astype(np.uint16).reshape(256, 384)
+    photo.write_bytes(make_photo(pixels))
+    assert main(["decode", str(photo)]) == 1
+    assert "sonify" in capsys.readouterr().err
+    assert main(["sonify", str(photo)]) == 0
+    assert (tmp_path / "p.wav").stat().st_size == 44 + 2 * 256 * 384

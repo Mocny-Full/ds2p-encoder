@@ -4,7 +4,7 @@ import struct
 
 import numpy as np
 
-from .errors import Ds2pError
+from .errors import Ds2pError, NoSoundError
 
 MAX_SIDE = 65000  # Adobe's limit for a DNG side
 PREVIEW_SIDE = 1024
@@ -104,7 +104,7 @@ def read(buf: bytes):
             raise Ds2pError("not a DNG file")
         main = _read_ifd(buf, order, struct.unpack_from(order + "I", buf, 4)[0])
         if PRIVATE_DATA not in main:
-            raise Ds2pError("this DNG contains no ds2p sound data")
+            raise NoSoundError()
         ifds = [main] + [_read_ifd(buf, order, at) for at in main.get(SUB_IFDS, [])]
         raw = next((i for i in ifds if i.get(PHOTOMETRIC) == [LINEAR_RAW]), None)
         if raw is None:

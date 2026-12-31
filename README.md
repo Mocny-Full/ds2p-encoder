@@ -10,13 +10,16 @@ pip install .
 
 ds2p encode song.wav            # writes song.dng
 ds2p decode song.dng copy.wav   # copy.wav is identical to song.wav
+ds2p sonify photo.dng           # turns any DNG photo into photo.wav
 ```
 
 - `encode --width N` sets the picture width in pixels (default: about 3:2).
 - `decode --no-verify` decodes a picture whose pixels were edited.
+- `sonify --rate N` sets the sample rate in Hz (default: 48000).
 - `-f` / `--force` overwrites an existing output file.
 
-From Python: `ds2p.encode(wav_bytes)` and `ds2p.decode(dng_bytes)`.
+From Python: `ds2p.encode(wav_bytes)`, `ds2p.decode(dng_bytes)`
+and `ds2p.sonify(photo_bytes, rate=48000)`.
 
 ## How it works
 
@@ -38,6 +41,19 @@ the space).
 
 **Keep the original DNG.** Exporting to JPEG destroys the sound, and `ds2p`
 cannot read a DNG that other software has re-compressed.
+
+## Turning photos into sound
+
+`ds2p sonify` reads the unprocessed sensor data of a DNG photo and plays every
+pixel as one 16-bit mono sample, row by row as stored by the sensor (rotation
+is ignored). Brightness is centred on silence and scaled to full volume. DNGs
+that hold colour pixels instead of sensor data use the average of the colours.
+
+A photo has many pixels: 24 megapixels last over 8 minutes at 48 kHz. A higher
+`--rate` makes the sound shorter and higher, a lower one longer and deeper.
+
+This is one way: the WAV cannot be turned back into the photo. For a DNG made
+by `ds2p encode`, use `decode` to get the original sound.
 
 ## Tests
 

@@ -4,3 +4,10 @@ class Ds2pError(Exception):
 
 class ChecksumError(Ds2pError):
     """The decoded audio is not identical to the WAV that was encoded."""
+
+
+class NoSoundError(Ds2pError):
+    """The DNG was not made by ds2p."""
+
+    def __init__(self):
+        super().__init__("this DNG contains no ds2p sound data")
