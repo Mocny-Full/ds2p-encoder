@@ -12,7 +12,7 @@ from typing import Callable
 import imagecodecs
 import numpy as np
 
-from . import codec, dng, flac, wav
+from . import aiff, codec, dng, flac, sounds, wav
 from .errors import Ds2pError, NoSoundError
 
 CFA = 32803
@@ -31,6 +31,10 @@ def open_cover(buf: bytes) -> Cover:
         return _open_wav(buf)
     if flac.is_flac(buf):
         return _open_flac(buf)
+    if aiff.is_aiff(buf):
+        return _open_aiff(buf)
+    if sounds.is_sound(buf):  # compressed: hiding only works after decoding
+        return _open_wav(sounds.to_wav(buf))
     if dng.is_tiff(buf) and DNG_VERSION in dng.directories(buf)[1][0]:
         try:
             sound = codec.decode(buf)
@@ -54,6 +58,19 @@ def _open_wav(buf):
     # Samples are little-endian, so the lowest byte comes first.
     data = np.frombuffer(buf, np.uint8)
     return Cover(data[info.start : info.end : info.sample_bytes].copy(), ".wav", build)
+
+
+def _open_aiff(buf):
+    info = aiff.parse(buf)
+    first = info.start + (0 if info.little else info.sample_bytes - 1)
+    place = slice(first, info.end, info.sample_bytes)
+
+    def build(low):
+        out = np.frombuffer(buf, np.uint8).copy()
+        out[place] = low
+        return out.tobytes()
+
+    return Cover(np.frombuffer(buf, np.uint8)[place].copy(), ".aiff", build)
 
 
 def _open_flac(buf):

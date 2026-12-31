@@ -8,6 +8,7 @@ from .codec import ChecksumError, decode, encode
 from .errors import Ds2pError, NoSoundError, PasswordError
 from .flac import is_flac
 from .photo import DEFAULT_RATE, restore_photo, sonify
+from .sounds import restore
 from .wav import is_wav
 
 
@@ -16,15 +17,15 @@ def main(argv=None) -> int:
         prog="ds2p", description="Convert sound to pictures and back."
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    enc = commands.add_parser("encode", help="WAV -> DNG")
-    dec = commands.add_parser("decode", help="file made by ds2p -> the original WAV or DNG")
+    enc = commands.add_parser("encode", help="sound (WAV, FLAC, AIFF, MP3, M4A) -> DNG")
+    dec = commands.add_parser("decode", help="file made by ds2p -> the original sound or DNG")
     son = commands.add_parser("sonify", help="any DNG photo -> WAV or FLAC, one sample per pixel")
     son.add_argument("--sound-only", action="store_true",
                      help="leave the photo out of the sound; it cannot be decoded")
     for sub, suffix in ((enc, ".dng"), (dec, None), (son, ".wav")):
         sub.add_argument("input", type=Path)
         sub.add_argument("output", type=Path, nargs="?",
-                         help=f"default: input name with {suffix or '.wav or .dng'}")
+                         help=f"default: input name with {suffix or 'the original type'}")
         sub.add_argument("-f", "--force", action="store_true",
                          help="overwrite an existing output file")
         sub.set_defaults(suffix=suffix)
@@ -64,8 +65,9 @@ def main(argv=None) -> int:
             result = restore_photo(source, verify=not args.no_verify)
             args.suffix = ".dng"
         else:
-            result = decode(source, verify=not args.no_verify)
-            args.suffix = ".wav"
+            result, args.suffix = decode(source, verify=not args.no_verify), ".wav"
+            if output is None or output.suffix.lower() != ".wav":
+                result, args.suffix = restore(result)
         output = output or args.input.with_suffix(args.suffix)
         with open(output, "wb" if args.force else "xb") as f:
             f.write(result)
@@ -86,7 +88,7 @@ def main(argv=None) -> int:
 
 
 def _add_steganography(commands):
-    cover_help = "sound or picture: WAV, FLAC, DNG, PNG, JPEG, ..."
+    cover_help = "sound or picture: WAV, FLAC, AIFF, MP3, M4A, DNG, PNG, JPEG, ..."
 
     space = commands.add_parser("space", help="show how much can be hidden in a file")
     space.add_argument("cover", type=Path, help=cover_help)
@@ -185,7 +187,8 @@ def _hide(args):
     cover = args.cover.read_bytes()
     result = steg.hide(cover, secret, name, args.bits, _password(args, confirm=True))
     output = args.output or args.cover.with_name(f"{args.cover.stem}-hidden{result.suffix}")
-    if output.suffix.lower() != result.suffix:
+    suffix = output.suffix.lower()
+    if {".aif": ".aiff", ".aifc": ".aiff"}.get(suffix, suffix) != result.suffix:
         raise Ds2pError(f"the output for this cover must be a {result.suffix} file")
     _write(output, result.data, args.force)
     print(f"{output}: {_size(result.used)} hidden in {result.bits}-bit mode, "
