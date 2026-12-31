@@ -91,7 +91,7 @@ private fun decode(extractor: MediaExtractor, codec: MediaCodec): ByteArray? {
     )
 }
 
-private class BytesSource(private val data: ByteArray) : MediaDataSource() {
+internal class BytesSource(private val data: ByteArray) : MediaDataSource() {
     override fun getSize() = data.size.toLong()
 
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {

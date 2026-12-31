@@ -38,20 +38,21 @@ class SaveDocument : ActivityResultContract<String, Uri?>() {
     override fun createIntent(context: Context, input: String): Intent =
         Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
+            // If the name is taken, Android adds a number. It only puts it before the extension, as in
+            // "photo (1).dng", if the type is exactly the one it knows for this extension.
             .setType(mimeType(input))
             .putExtra(Intent.EXTRA_TITLE, input)
 
     override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
         intent?.data.takeIf { resultCode == Activity.RESULT_OK }
+}
 
-    /**
-     * If the name is taken, Android adds a number. It only puts it before the extension, as in
-     * "photo (1).dng", if the type is exactly the one it knows for this extension.
-     */
-    private fun mimeType(name: String): String {
-        val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
-    }
+const val UNKNOWN_TYPE = "application/octet-stream"
+
+/** The type that Android knows for the extension of a file. */
+fun mimeType(name: String): String {
+    val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: UNKNOWN_TYPE
 }
 
 /** Decodes JPEG and other pictures. ImageDecoder turns them upright. */

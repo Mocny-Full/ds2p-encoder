@@ -7,17 +7,22 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.core.content.IntentCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
 import ds2p.core.FileKind
 import ds2p.core.Steganography
 import java.io.ByteArrayOutputStream
@@ -25,14 +30,17 @@ import java.io.File
 import kotlin.math.abs
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowMediaPlayer
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -79,6 +87,7 @@ class AppTest {
         val file = File.createTempFile("saved", ".wav")
         act { model.save(Uri.fromFile(file)) }
         assertEquals("Saved.", model.message)
+        assertEquals("photo_jpeg.wav", model.result!!.name) // still there, e.g. to share it
 
         act { model.openSource(Uri.fromFile(file)) }
         assertEquals(FileKind.SOUND_WITH_PHOTO, model.kind)
@@ -131,6 +140,120 @@ class AppTest {
         compose.onNodeWithText("Make sound").performScrollTo().performClick()
         compose.waitUntil(20_000) { model.result != null }
         assertEquals("photo_jpeg.flac", model.result!!.name)
+    }
+
+    @Test
+    fun previewsPictures() {
+        act { model.openSource(uri("flac_PCM_16_2.flac")) }
+        compose.onNodeWithText("Make picture").performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.preview != null }
+        assertTrue(model.preview is ResultPreview.Image)
+        compose.onNodeWithContentDescription("Preview").performScrollTo().assertIsDisplayed()
+        screenshot("preview-picture")
+        act { model.selectTab(1) }
+        assertNull(model.preview)
+        // Neither picture nor sound.
+        assertNull(compose.activity.previewOf("text".toByteArray()))
+    }
+
+    @Test
+    fun playsSounds() {
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(5000, 0) }
+        act { model.openSource(uri("photo_jpeg.dng")) }
+        compose.onNodeWithText("Make sound").performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.preview != null }
+        val player = (model.preview as ResultPreview.Sound).player
+        assertEquals(5000, player.duration)
+        compose.onNodeWithText("Play").performScrollTo().performClick()
+        assertTrue(player.playing)
+        compose.onNodeWithText("Pause").assertIsDisplayed()
+        screenshot("preview-sound")
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED) // in the background
+        assertFalse(player.playing)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        act { player.play() }
+        act { model.selectTab(1) }
+        assertFalse(player.playing)
+        act { player.play() } // too late, but harmless
+        assertFalse(player.playing)
+        for (name in listOf("aiff_24.aiff", "flac_PCM_24_2.flac", "pcm16.wav")) {
+            assertTrue(name, compose.activity.previewOf(resource(name)) is ResultPreview.Sound)
+        }
+    }
+
+    /** One test for everything about sharing, because FileProvider remembers the folders of the first test. */
+    @Test
+    fun sharesResults() {
+        act { model.openSource(uri("flac_PCM_16_2.flac")) }
+        compose.onNodeWithText("Make picture").performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.preview != null }
+        compose.onNodeWithText("Share").performScrollTo().performClick()
+        compose.waitUntil(20_000) { !model.busy }
+        compose.waitForIdle()
+        val chooser = shadowOf(compose.activity).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val send = IntentCompat.getParcelableExtra(chooser, Intent.EXTRA_INTENT, Intent::class.java)!!
+        val uri = IntentCompat.getParcelableExtra(send, Intent.EXTRA_STREAM, Uri::class.java)!!
+        val resolver = compose.activity.contentResolver
+        // Messengers would compress a picture.
+        assertEquals(listOf("application/octet-stream", "application/octet-stream"), listOf(send.type, resolver.getType(uri)))
+        assertTrue(chooser.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        val copy = compose.activity.readFile(uri)
+        assertEquals("flac_PCM_16_2.dng", copy.name)
+        assertArrayEquals(model.result!!.data, copy.data)
+
+        val other = compose.activity.shareIntent(Result("../../a/b.png", byteArrayOf(1)))
+        val otherSend = IntentCompat.getParcelableExtra(other, Intent.EXTRA_INTENT, Intent::class.java)!!
+        val otherUri = IntentCompat.getParcelableExtra(otherSend, Intent.EXTRA_STREAM, Uri::class.java)!!
+        assertEquals(listOf("image/png", "image/png"), listOf(otherSend.type, resolver.getType(otherUri)))
+        assertEquals(".._.._a_b.png", compose.activity.readFile(otherUri).name)
+
+        val folder = File(compose.activity.cacheDir, "shared")
+        compose.activity.deleteOldShared()
+        assertEquals(2, folder.walk().count { it.isFile })
+        compose.activity.deleteOldShared(System.currentTimeMillis() + 2 * 60 * 60 * 1000)
+        assertEquals(0, folder.walk().count { it.isFile })
+    }
+
+    @Test
+    fun receivesFilesFromOtherApps() {
+        val shared = Uri.parse("content://gallery/photo_plain.dng")
+        val send = Intent(Intent.ACTION_SEND).setType("image/x-adobe-dng").putExtra(Intent.EXTRA_STREAM, shared)
+        assertEquals(shared, send.sharedFile())
+        assertNull(Intent(Intent.ACTION_MAIN).sharedFile())
+        assertNull(Intent(send).putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///data/data/ds2p.app/x")).sharedFile())
+        for (type in listOf("image/x-adobe-dng", "audio/mpeg", "application/octet-stream")) {
+            val found = compose.activity.packageManager.queryIntentActivities(Intent(Intent.ACTION_SEND).setType(type).addCategory(Intent.CATEGORY_DEFAULT), 0)
+            assertTrue(type, found.any { it.activityInfo.name == "ds2p.app.MainActivity" })
+        }
+
+        fun register() = shadowOf(compose.activity.contentResolver).registerInputStream(shared, resource("photo_plain.dng").inputStream())
+        register()
+        act { model.receive(shared) }
+        screenshot("received")
+        compose.onNodeWithText("Convert it").performClick()
+        compose.waitUntil(20_000) { model.source != null }
+        assertEquals(FileKind.PHOTO, model.kind)
+        register()
+        act { model.receive(shared) }
+        compose.onNodeWithText("Hide it in another file").performClick()
+        compose.waitUntil(20_000) { model.secret != null }
+        compose.waitForIdle()
+        assertEquals(1, model.tab)
+        compose.onNodeWithText("photo_plain.dng", substring = true).performScrollTo().assertIsDisplayed()
+        act { model.receive(shared) }
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        assertNull(model.received)
+    }
+
+    @Test
+    fun opensWithSharedFile() {
+        val shared = Uri.parse("content://gallery/a.wav")
+        val intent = Intent(compose.activity, MainActivity::class.java).setAction(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, shared)
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            scenario.onActivity { assertEquals(shared, ViewModelProvider(it)[MainViewModel::class.java].received) }
+        }
     }
 
     @Test
