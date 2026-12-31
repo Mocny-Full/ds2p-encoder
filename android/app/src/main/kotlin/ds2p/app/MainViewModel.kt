@@ -2,6 +2,7 @@ package ds2p.app
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.annotation.StringRes
@@ -18,7 +19,10 @@ import ds2p.core.DirectSound
 import ds2p.core.Ds2pException
 import ds2p.core.FileKind
 import ds2p.core.PhotoSound
+import ds2p.core.Picture
+import ds2p.core.Png
 import ds2p.core.SoundPicture
+import ds2p.core.SoundView
 import ds2p.core.Sounds
 import ds2p.core.Speed
 import ds2p.core.Steganography
@@ -111,6 +115,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Of the file that is being received, or null before its first packet. */
     var arriving by mutableStateOf<AirReceiver.Progress?>(null)
         private set
+    /** The sound of the microphone as a picture. */
+    var heard by mutableStateOf<Bitmap?>(null)
+        private set
+    private var heardPicture: Picture? = null
+
+    /** The picture that is being received, as far as it has arrived. */
+    var emerging by mutableStateOf<Bitmap?>(null)
+        private set
     var outgoing by mutableStateOf<Outgoing?>(null)
         private set
 
@@ -162,15 +174,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun listen() {
         if (busy) return
         val receiver = AirReceiver()
+        val view = SoundView()
+        var seen = 0 // how much of a file was shown last
+        var drawn = 0L
         startLive({
             listening = true
             var file: AirReceiver.File? = null
             getApplication<Application>().listen { samples, count ->
                 file = receiver.add(samples, count).firstOrNull()
                 val level = loudness(samples, count)
+                val progress = receiver.progress
+                view.add(samples, count)
+                val now = System.nanoTime() / 1_000_000
+                val picture = if (now - drawn >= 200) view.picture().also { drawn = now } else null
+                val bitmap = picture?.let(::bitmap)
+                var part: Bitmap? = null
+                if (progress != null && file == null && progress.received != seen) {
+                    seen = progress.received
+                    part = receiver.beginning()?.let(::decodeBeginning)
+                }
                 withContext(Dispatchers.Main) {
                     loudness = level
-                    arriving = receiver.progress
+                    arriving = progress
+                    if (bitmap != null) {
+                        heard = bitmap
+                        heardPicture = picture
+                    }
+                    if (part != null) emerging = part
                 }
                 file == null
             }
@@ -183,7 +213,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             listening = false
             loudness = 0f
             arriving = null
+            heard = null
+            heardPicture = null
+            emerging = null
         }
+    }
+
+    /** Stops to listen and offers the last picture of the sound. */
+    fun stopListening() {
+        val picture = heardPicture
+        stopLive()
+        if (picture != null) finish(Result(text(R.string.heard_file), Png.write(picture)))
+    }
+
+    private fun decodeBeginning(data: ByteArray): Bitmap? = try {
+        if (Sounds.isSound(data)) null else decodeSmall(data, partial = true)
+    } catch (_: Ds2pException) {
+        null
     }
 
     fun denyMicrophone() {

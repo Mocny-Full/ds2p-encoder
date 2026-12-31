@@ -36,6 +36,11 @@ with `ds2p send` and `ds2p listen`.
 In the simulations of `AirTest`, packets survive echo, hum, noise as strong as the sound (robust mode) and clocks
 that differ by 0.02 %.
 
+While it listens, the app draws the sound as it is, one sample per pixel, whether there is a file in it or not.
+If the sound repeats line by line, as a mono sound from **Convert** does, the lines get that length and the picture
+appears. This is only a view: loudspeaker, room and microphone change it, and stereo sounds mix both halves.
+Of a picture that is being received as a file, the part that has arrived is shown as well.
+
 ## Limits
 
 Not included: picture width. DNG photos must have uncompressed or lossless JPEG data; the command-line version reads more types.

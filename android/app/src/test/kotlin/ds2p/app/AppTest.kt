@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.content.Intent
 import android.Manifest
 import android.net.Uri
+import android.os.Looper
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
@@ -68,6 +69,12 @@ class AppTest {
         compose.runOnUiThread(action)
         compose.waitUntil(20_000) { !model.busy }
         compose.waitForIdle()
+    }
+
+    /** Background work that often returns to the main thread stands still unless this runs it. */
+    private fun waitWithLooper(condition: () -> Boolean) = compose.waitUntil(20_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        condition()
     }
 
     /** Tells the buttons from the tabs with the same title. */
@@ -225,7 +232,52 @@ class AppTest {
         assertEquals("photo.png", model.result!!.name)
         assertArrayEquals(file, model.result!!.data)
         compose.waitUntil(5_000) { !model.listening } // the microphone is off again
+        assertNull(model.heard)
         screenshot("live-received")
+    }
+
+    @Test
+    fun showsPicturesWhileListening() {
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        // First a sound that is no file, but a picture: a bright disc.
+        var time = 0
+        var piece = ShortArray(0)
+        var at = 0
+        var left = Int.MAX_VALUE
+        val sender = AirSender(resource("picture_rgb.png"), "photo.png", Speed.FAST)
+        @Suppress("DEPRECATION")
+        ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
+            override fun readInShortArray(data: ShortArray, offset: Int, size: Int, blocking: Boolean): Int {
+                Thread.sleep(5)
+                for (i in 0 until size) {
+                    data[offset + i] = if (left == Int.MAX_VALUE) {
+                        val x = time % 600 - 300
+                        val y = time++ / 600 % 400 - 200
+                        if (x * x + y * y < 150 * 150) 6000 else (-x * 5).toShort()
+                    } else if (at < piece.size) piece[at++] else if (left > 0) {
+                        left--
+                        piece = sender.next()
+                        at = 1
+                        piece[0]
+                    } else 0
+                }
+                return size
+            }
+        })
+        act { model.selectTab(3) }
+        act { model.listen() }
+        waitWithLooper { time > 600 * 400 }
+        screenshot("live-heard")
+        assertNull(model.arriving)
+        // Then most of a real one.
+        left = sender.packets - 5
+        waitWithLooper { model.emerging != null && left == 0 }
+        screenshot("live-emerging")
+        assertNull(model.result)
+        compose.onNodeWithText("Stop").performScrollTo().performClick()
+        compose.waitUntil(5_000) { !model.listening && model.preview != null }
+        assertEquals("heard.png", model.result!!.name)
+        assertNull(model.emerging)
     }
 
     @Test

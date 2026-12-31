@@ -166,6 +166,96 @@ class AirTest {
     }
 
     @Test
+    fun showsTheBeginningOfAFile() {
+        for (file in listOf(noise(50_000), ByteArray(300_000) { (it / 1000 xor (it % 97)).toByte() })) {
+            val sender = AirSender(file, "a.png", Speed.FAST)
+            val receiver = AirReceiver()
+            assertEquals(null, receiver.beginning())
+            receiver.add(sound(sender, 9) + ShortArray(20_000))
+            val first = receiver.beginning()!!
+            assertTrue(first.size > 9 * 264 - 100 && first.size < file.size)
+            assertArrayEquals(file.copyOf(first.size), first)
+            sender.next() // lost, so what follows cannot be shown yet
+            receiver.add(sound(sender, 5) + ShortArray(20_000))
+            assertArrayEquals(first, receiver.beginning())
+        }
+    }
+
+    /** A picture with soft shapes, bright on the left and dark on the right. */
+    private fun scene(width: Int, height: Int) = Array(height) { y ->
+        DoubleArray(width) { x -> 60 * sin(x * 0.03 + y * 0.01) + 50 * sin(x * 0.011 - y * 0.02) + 50 - 100.0 * x / width }
+    }
+
+    @Test
+    fun picturesAppearWithoutBeingRecognised() {
+        for ((width, rate) in listOf(700 to 48000, 1501 to 44100, 333 to 44100)) {
+            val height = 250_000 / width
+            val rows = scene(width, height)
+            val step = rate / 44100.0 * 1.00005 // another clock, too
+            val before = 12_345
+            val played = ShortArray(before + ((width * height - 2) / step).toInt()) {
+                if (it < before) return@ShortArray (random.nextGaussian() * 20).toInt().toShort()
+                val at = (it - before) * step
+                val i = floor(at).toInt()
+                val value = rows[i / width][i % width] * (1 - at + i) + rows[(i + 1) / width][(i + 1) % width] * (at - i)
+                (value * 20 + random.nextGaussian() * 200).toInt().toShort()
+            }
+            val view = SoundView()
+            for (at in played.indices step 4096) view.add(played.copyOfRange(at, minOf(played.size, at + 4096)))
+            assertTrue(view.found)
+            assertEquals(1.0, view.period / (width / step), 0.0002) // the slanted shapes pull it a little
+            // The same picture, apart from which rows are visible.
+            val shown = view.picture()
+            var best = 0.0
+            for (last in height - 4 until height) {
+                val a = mutableListOf<Double>()
+                val b = mutableListOf<Double>()
+                for (row in 0 until minOf(100, height - 5)) for (x in 0 until SoundView.WIDTH) {
+                    a += shown.data.u8((SoundView.HEIGHT - 1 - row) * SoundView.WIDTH + x) - 128.0
+                    b += rows[last - row][x * width / SoundView.WIDTH]
+                }
+                val meanA = a.average()
+                val meanB = b.average()
+                val product = a.indices.sumOf { (a[it] - meanA) * (b[it] - meanB) }
+                best = maxOf(best, product / sqrt(a.sumOf { (it - meanA) * (it - meanA) } * b.sumOf { (it - meanB) * (it - meanB) }))
+            }
+            println("width $width: period ${view.period}, similarity $best")
+            assertTrue("width $width: $best", best > 0.9)
+        }
+    }
+
+    @Test
+    fun roundShapesDoNotSlantThePicture() {
+        val view = SoundView()
+        for (part in 0 until 90) {
+            view.add(ShortArray(4096) {
+                val time = part * 4096 + it
+                val x = time % 600 - 300
+                val y = time / 600 % 400 - 200
+                val value = if (x * x + y * y < 150 * 150) 6000 else -x * 5
+                (value + random.nextGaussian() * 100).toInt().toShort()
+            })
+            // At any time, not only at the end.
+            if (part > 40) assertEquals("part $part", 600.0, view.period, 0.03)
+        }
+    }
+
+    @Test
+    fun anySoundCanBeSeen() {
+        val view = SoundView()
+        assertTrue(view.picture().data.all { it.u() == 128 })
+        view.add(ShortArray(100_000))
+        assertTrue(view.picture().data.all { it.u() == 128 })
+        view.add(ShortArray(300_000) { (random.nextGaussian() * 1000).toInt().toShort() })
+        assertTrue(!view.found)
+        assertTrue(view.picture().data.toSet().size > 200)
+        view.add(ShortArray(300_000) { (sin(2 * PI * 440 * it / 44100) * 9000).toInt().toShort() })
+        assertTrue(view.found) // stripes
+    }
+
+    private fun Byte.u() = toInt() and 0xFF
+
+    @Test
     fun noiseIsNoFile() {
         val receiver = AirReceiver()
         val sound = ShortArray(44100 * 20) { (random.nextGaussian() * 3000).toInt().toShort() }

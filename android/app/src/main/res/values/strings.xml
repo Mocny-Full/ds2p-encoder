@@ -93,6 +93,9 @@
     <string name="stop">Stop</string>
     <string name="waiting">Listening for a file…</string>
     <string name="arriving">Receiving: %1$d of %2$d parts</string>
+    <string name="emerging">The picture that is arriving</string>
+    <string name="heard">What the microphone hears, as a picture:</string>
+    <string name="heard_file">heard.png</string>
     <string name="arrived">The file has arrived and is complete. The other phone can stop.</string>
     <string name="microphone_denied">Receiving needs the microphone. If Android does not ask again, allow it in the settings of this app.</string>
     <string name="error_microphone">The microphone cannot be used. Another app may be using it.</string>

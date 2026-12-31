@@ -152,8 +152,8 @@ internal fun deflate(data: ByteArray, level: Int = 6): ByteArray {
     }
 }
 
-/** Returns null if the data is damaged or larger than [limit]. */
-internal fun inflate(data: ByteArray, start: Int = 0, limit: Int = Int.MAX_VALUE): ByteArray? {
+/** Returns null if the data is damaged, larger than [limit], or not complete, unless [partial] is set. */
+internal fun inflate(data: ByteArray, start: Int = 0, limit: Int = Int.MAX_VALUE, partial: Boolean = false): ByteArray? {
     val inflater = Inflater()
     try {
         inflater.setInput(data, start, data.size - start)
@@ -161,7 +161,7 @@ internal fun inflate(data: ByteArray, start: Int = 0, limit: Int = Int.MAX_VALUE
         val buffer = ByteArray(1 shl 16)
         while (!inflater.finished()) {
             val count = inflater.inflate(buffer)
-            if (count == 0 && (inflater.needsInput() || inflater.needsDictionary())) return null
+            if (count == 0 && (inflater.needsInput() || inflater.needsDictionary())) return if (partial) out.toByteArray() else null
             if (count > limit - out.size()) return null
             out.write(buffer, 0, count)
         }

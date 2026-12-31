@@ -1,6 +1,7 @@
 package ds2p.app
 
 import android.Manifest
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.text.format.DateUtils
@@ -18,8 +19,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -316,7 +319,12 @@ private fun LiveTab(model: MainViewModel) {
             LinearProgressIndicator({ progress.received.toFloat() / progress.needed }, Modifier.fillMaxWidth())
             Text(stringResource(R.string.arriving, progress.received, progress.needed))
         }
-        Button(model::stopLive) { Text(stringResource(R.string.stop)) }
+        model.emerging?.let { LivePicture(it, R.string.emerging, Modifier.height(240.dp)) }
+        Button(model::stopListening) { Text(stringResource(R.string.stop)) }
+        model.heard?.let {
+            Text(stringResource(R.string.heard))
+            LivePicture(it, R.string.heard, Modifier.aspectRatio(it.width.toFloat() / it.height))
+        }
     } else {
         Button(
             { if (context.mayRecord) model.listen() else permission.launch(Manifest.permission.RECORD_AUDIO) }, enabled = !model.busy,
@@ -347,6 +355,11 @@ private fun LiveTab(model: MainViewModel) {
         Button(model::stopLive) { Text(stringResource(R.string.stop)) }
     }
 }
+
+@Composable
+private fun LivePicture(bitmap: Bitmap, @StringRes description: Int, size: Modifier) = Image(
+    bitmap.asImageBitmap(), stringResource(description), size.fillMaxWidth(), filterQuality = FilterQuality.Low,
+)
 
 /** Progress, messages and results, the same on every tab. */
 @Composable

@@ -76,6 +76,12 @@ class AirReceiver {
         fun count(group: Int) = ceilDiv(blocks - group, groups.size)
         val progress get() = Progress(groups.indices.sumOf { minOf(groups[it].size, count(it)) }, blocks)
 
+        /** The content up to the first block that is missing. */
+        fun beginning(): ByteArray {
+            val parts = (0 until blocks).asSequence().map { groups[it % groups.size][it / groups.size] }.takeWhile { it != null }
+            return join(parts.filterNotNull().toList()).let { if (it.size > length) it.copyOf(length) else it }
+        }
+
         fun content(): ByteArray {
             val solved = groups.mapIndexed { g, blocks -> Erasure.solve(blocks, count(g)) }
             return join(List(blocks) { solved[it % groups.size][it / groups.size] }).copyOf(length)
@@ -93,6 +99,18 @@ class AirReceiver {
     var progress: Progress? = null
         private set
 
+    private var latest: Transfer? = null
+
+    /** Returns the file of the last packet as far as it is known from its start, without a check, or null. */
+    fun beginning(): ByteArray? {
+        val content = latest?.takeIf { !it.done }?.beginning() ?: return null
+        if (content.isEmpty()) return null
+        val at = 1 + content.u8(0) + 33
+        if (content.size <= at) return null
+        val data = content.copyOfRange(at, content.size)
+        return if (content.u8(at - 1) == 1) inflate(data, limit = AirSender.MAX_FILE, partial = true) else data
+    }
+
     /** Takes the next sound from the microphone and returns files that have become complete. */
     fun add(samples: ShortArray, count: Int = samples.size): List<File> {
         listener.add(samples, count)
@@ -106,6 +124,7 @@ class AirReceiver {
         if (length < MIN_CONTENT || length > AirSender.MAX_FILE + 1000) return
         val transfer = transfers.getOrPut("${packet.u32(0)} $length") { Transfer(length) }
         val groups = transfer.groups
+        latest = transfer
         if (transfer.done) return
         val group = number % groups.size
         val index = number / groups.size
