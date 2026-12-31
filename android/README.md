@@ -3,7 +3,8 @@
 An app with the main functions of `ds2p`. It works offline and needs no
 permissions. Files are interchangeable with the command-line version.
 
-- **Convert**: sound to DNG picture and back; photo (DNG, JPEG, PNG) to WAV or FLAC and back.
+- **Convert**: sound to DNG picture and back; photo (DNG, JPEG, PNG) to WAV or FLAC and back. For JPEG and
+  PNG, the sound can be the picture itself, like `ds2p sonify --direct`.
 - **Hide**: put a file or text into a WAV, FLAC, AIFF, DNG, PNG, JPEG (saved as PNG),
   MP3 or M4A (saved as WAV), with an optional password. Shows the space in 1, 2 and 3-bit mode.
 - **Reveal**: get it back.

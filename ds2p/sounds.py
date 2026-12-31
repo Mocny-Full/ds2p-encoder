@@ -70,19 +70,20 @@ def restore(wav_bytes: bytes):
     if form in (b"aifb", b"aifl"):
         return first + _swap(data, info.sample_bytes, form == b"aifl") + second, ".aiff"
     if form == b"flac" and info.kind != "float" and info.sample_bytes <= 3:
-        samples = _integers(data, info.sample_bytes).reshape(-1, info.channels)
+        samples = integers(data, info.sample_bytes).reshape(-1, info.channels)
         return flac.write(samples, info.rate, info.sample_bytes * 8, like=first), ".flac"
     return wav_bytes, ".wav"
 
 
-def _build(data, kind, channels, rate, width, source=None):
+def build(data, kind, channels, rate, width, extra=None):
+    """Build a WAV, optionally followed by another chunk (name, content)."""
     tag = wav.FLOAT if kind == "float" else wav.PCM
     try:
         fmt = struct.pack("<HHIIHH", tag, channels, rate, rate * channels * width,
                           channels * width, width * 8)
         parts = [(b"fmt ", fmt), (b"data", data)]
-        if source:
-            parts.append((SOURCE_CHUNK, source))
+        if extra:
+            parts.append(extra)
         body = [b"WAVE"]
         for name, content in parts:
             body += [name, struct.pack("<I", len(content)), content, b"\0" * (len(content) & 1)]
@@ -92,12 +93,12 @@ def _build(data, kind, channels, rate, width, source=None):
 
 
 def _source(form, first, second=b""):
-    return form + struct.pack("<I", len(first)) + first + second
+    return SOURCE_CHUNK, form + struct.pack("<I", len(first)) + first + second
 
 
 def _from_aiff(buf):
     info = aiff.parse(buf)
-    return _build(
+    return build(
         _swap(buf[info.start : info.end], info.sample_bytes, info.little),
         info.kind, info.channels, info.rate, info.sample_bytes,
         _source(b"aifl" if info.little else b"aifb", buf[: info.start], buf[info.end :]),
@@ -120,10 +121,11 @@ def _from_flac(buf):
     data = samples.astype("<i4").view(np.uint8).reshape(-1, 4)[:, :width].tobytes()
     blocks = [b for b in flac.split(buf)[0] if b[0] not in (flac.STREAMINFO, flac.SEEKTABLE)]
     tags = flac.join(blocks, b"") if blocks else b""
-    return _build(data, "int", samples.shape[1], rate, width, _source(b"flac", tags))
+    return build(data, "int", samples.shape[1], rate, width, _source(b"flac", tags))
 
 
-def _integers(data, width):
+def integers(data, width):
+    """Return little-endian samples as numbers."""
     raw = np.frombuffer(data, np.uint8).reshape(-1, width)
     if width == 1:
         return raw.astype(np.int32) - 128
@@ -157,7 +159,7 @@ def _decode(buf, form):
     data = b"".join(parts)
     if deep:
         data = np.frombuffer(data, np.uint8).reshape(-1, 4)[:, 1:].tobytes()
-    return _build(data, "int", channels, rate, 3 if deep else 2)
+    return build(data, "int", channels, rate, 3 if deep else 2)
 
 
 def _bytes(frame, channels):

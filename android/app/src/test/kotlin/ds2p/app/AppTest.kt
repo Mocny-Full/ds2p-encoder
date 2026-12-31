@@ -66,6 +66,7 @@ class AppTest {
     private fun hasNoTab() = !SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
 
     private fun screenshot(name: String) {
+        compose.waitForIdle()
         val file = File("build/screenshots/$name.png").apply { parentFile!!.mkdirs() }
         compose.runOnUiThread {
             val view = compose.activity.window.decorView
@@ -276,6 +277,44 @@ class AppTest {
             assertArrayEquals(resource(name), model.result!!.data)
             assertEquals(name.substringAfter('.'), model.result!!.name.substringAfterLast('.'))
         }
+    }
+
+    @Test
+    fun rebuildsPicturesFromTheirSound() {
+        act { model.openSource(uri("picture_jpeg.jpg")) }
+        compose.onNodeWithText("The sound is the picture", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("Keep a copy", substring = true).assertDoesNotExist()
+        screenshot("direct")
+        compose.onNodeWithText("Make sound").performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.result != null }
+
+        // What the user would expect: hide in the sound, turn it back into the picture, reveal from the picture.
+        val sound = File.createTempFile("sound", ".wav").apply { writeBytes(model.result!!.data) }
+        act { model.selectTab(1) }
+        act { model.openCover(Uri.fromFile(sound)) }
+        act { model.hide("meet at noon", null, "") }
+        val hidden = File.createTempFile("hidden", ".wav").apply { writeBytes(model.result!!.data) }
+        act { model.selectTab(0) }
+        act { model.openSource(Uri.fromFile(hidden)) }
+        assertEquals(FileKind.DIRECT_SOUND, model.kind)
+        compose.onNodeWithText("Rebuild picture").performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.preview != null }
+        assertTrue(model.result!!.name.endsWith(".png"))
+        compose.onNodeWithContentDescription("Preview").performScrollTo().assertIsDisplayed()
+        screenshot("rebuilt")
+        val expected = decodePicture(resource("picture_jpeg.jpg"))!!.data
+        val actual = decodePicture(model.result!!.data)!!.data
+        assertTrue(expected.indices.all { abs((expected[it].toInt() and 0xFF) - (actual[it].toInt() and 0xFF)) <= 1 })
+        val picture = File.createTempFile("picture", ".png").apply { writeBytes(model.result!!.data) }
+        act { model.selectTab(2) }
+        act { model.openCarrier(Uri.fromFile(picture)) }
+        act { model.reveal("") }
+        assertEquals("meet at noon", model.revealedText)
+
+        act { model.selectTab(0) }
+        act { model.openSource(uri("photo_jpeg.dng")) }
+        compose.onNodeWithText("The sound is the picture", substring = true).assertDoesNotExist() // not for DNG
+        compose.onNodeWithText("Keep a copy", substring = true).assertExists()
     }
 
     @Test

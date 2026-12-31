@@ -61,14 +61,12 @@ class Steganography(private val pictures: PictureDecoder? = null, private val so
 
     /** Returns what [hide] has hidden. Throws [PasswordException] if the password is missing or wrong. */
     fun reveal(carrier: ByteArray, password: String? = null): Secret {
-        val low = Cover.open(carrier, pictures, sounds).low
-        val nothing = Ds2pException("nothing is hidden in this file, or it was changed afterwards")
-        if (low.size < HEADER_SAMPLES) throw nothing
+        val low = views(carrier).firstOrNull(::holdsSecret)
+            ?: throw Ds2pException("nothing is hidden in this file, or it was changed afterwards")
         val header = get(low, 0, HEADER, 1)
         val bits = header.u8(4)
         var packing = header.u8(5)
         val size = header.u32(6)
-        if (!header.hasAt(0, MAGIC) || bits !in MODES || header.u32(10) != 0L || size > capacity(low.size, bits)) throw nothing
         var content = get(low, HEADER_SAMPLES, size.toInt(), bits)
         if (!sha256(content).contentEquals(header.copyOfRange(14, HEADER))) {
             throw ChecksumException("the hidden data is damaged: the file was changed after hiding it")
@@ -86,6 +84,32 @@ class Steganography(private val pictures: PictureDecoder? = null, private val so
         val name = String(content, 2, start - 2)
         val data = content.copyOfRange(start, content.size)
         return Secret(if (packing == PICTURE) SoundPicture.decode(data) else data, name)
+    }
+
+    /**
+     * The lowest bytes in every order in which data can be hidden in them. Pictures can become sounds directly
+     * and the other way round, with the same bytes in a different order.
+     */
+    private fun views(carrier: ByteArray): Sequence<ByteArray> = sequence {
+        yield(Cover.open(carrier, pictures, sounds).low)
+        try {
+            if (DirectSound.isDirect(carrier)) {
+                yield(Cover.open(DirectSound.toPicture(carrier), pictures, sounds).low)
+            } else if (Png.isPng(carrier)) {
+                for (mono in listOf(false, true)) {
+                    yield(Cover.open(DirectSound.fromPicture(carrier, mono = mono, decoder = pictures), pictures, sounds).low)
+                }
+            }
+        } catch (_: Ds2pException) {
+            // not convertible, so nothing can be hidden this way
+        }
+    }
+
+    private fun holdsSecret(low: ByteArray): Boolean {
+        if (low.size < HEADER_SAMPLES) return false
+        val header = get(low, 0, HEADER, 1)
+        val bits = header.u8(4)
+        return header.hasAt(0, MAGIC) && bits in MODES && header.u32(10) == 0L && header.u32(6) <= capacity(low.size, bits)
     }
 
     companion object {

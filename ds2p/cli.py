@@ -5,6 +5,7 @@ from pathlib import Path
 
 from . import steg
 from .codec import ChecksumError, decode, encode
+from .direct import is_direct, picture_to_sound, sound_to_picture
 from .errors import Ds2pError, NoSoundError, PasswordError
 from .flac import is_flac
 from .photo import DEFAULT_RATE, photo_suffix, restore_photo, sonify
@@ -22,6 +23,9 @@ def main(argv=None) -> int:
     son = commands.add_parser("sonify", help="photo (DNG, JPEG, PNG) -> WAV or FLAC, one sample per pixel")
     son.add_argument("--sound-only", action="store_true",
                      help="leave the photo out of the sound; it cannot be decoded")
+    son.add_argument("--direct", action="store_true",
+                     help="JPEG or PNG only: put the colours of every pixel into the sound itself, "
+                          "so that decode rebuilds the picture from the sound, with all changes")
     for sub, suffix in ((enc, ".dng"), (dec, None), (son, ".wav")):
         sub.add_argument("input", type=Path)
         sub.add_argument("output", type=Path, nargs="?",
@@ -41,6 +45,8 @@ def main(argv=None) -> int:
                      help="write FLAC, which is smaller (implied by a .flac output name)")
     _add_steganography(commands)
     args = parser.parse_args(argv)
+    if args.command == "sonify" and args.direct and args.sound_only:
+        parser.error("--direct never stores a copy of the photo, so --sound-only has no meaning")
 
     if "run" in args:
         try:
@@ -58,9 +64,14 @@ def main(argv=None) -> int:
             result = encode(source, args.width)
         elif args.command == "sonify":
             flac = args.flac or (output is not None and output.suffix.lower() == ".flac")
-            result = sonify(source, args.rate, keep_photo=not args.sound_only,
-                             flac=flac, mono=args.mono)
+            if args.direct:
+                result = picture_to_sound(source, args.rate, flac, args.mono)
+            else:
+                result = sonify(source, args.rate, keep_photo=not args.sound_only,
+                                flac=flac, mono=args.mono)
             args.suffix = ".flac" if flac else ".wav"
+        elif is_direct(source):
+            result, args.suffix = sound_to_picture(source), ".png"
         elif is_wav(source) or is_flac(source):
             result = restore_photo(source, verify=not args.no_verify)
             args.suffix = photo_suffix(result)

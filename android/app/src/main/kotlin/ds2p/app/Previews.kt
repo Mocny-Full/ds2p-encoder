@@ -105,12 +105,19 @@ class SoundPlayer private constructor(context: Context, private val player: Medi
             .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
 
         fun open(context: Context, file: ByteArray): SoundPlayer? {
-            // Android has no reader for AIFF.
-            val playable = if (file.size > 4 && String(file, 0, 4, Charsets.ISO_8859_1) == "FORM") Sounds.toWav(file, null) else file
+            // Android has no reader for AIFF, and not for every kind of FLAC.
+            return tryOpen(context, file) ?: try {
+                tryOpen(context, Sounds.toWav(file, null))
+            } catch (_: Ds2pException) { // compressed
+                null
+            }
+        }
+
+        private fun tryOpen(context: Context, file: ByteArray): SoundPlayer? {
             val player = MediaPlayer()
             try {
                 player.setAudioAttributes(MUSIC)
-                player.setDataSource(BytesSource(playable))
+                player.setDataSource(BytesSource(file))
                 player.prepare()
                 return SoundPlayer(context, player)
             } catch (_: IOException) {

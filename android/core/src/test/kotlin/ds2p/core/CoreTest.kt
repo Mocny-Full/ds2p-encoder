@@ -238,6 +238,66 @@ class CoreTest {
     }
 
     @Test
+    fun picturesAreRebuiltFromTheirSound() {
+        for ((name, mono) in listOf("rgb" to false, "alpha" to true, "grey" to false)) {
+            val file = resource("picture_$name.png")
+            val expected = Png.read(file)!!
+            val sound = DirectSound.fromPicture(file, mono = mono)
+            assertArrayEquals(name, resource("direct_$name.wav"), sound)
+            assertEquals(FileKind.DIRECT_SOUND, FileKind.of(sound))
+            val flac = DirectSound.fromPicture(file, flac = true, mono = !mono)
+            assertEquals(FileKind.DIRECT_SOUND, FileKind.of(flac))
+            save("direct-$name.wav", sound)
+            save("direct-$name.flac", flac)
+            for (from in listOf(sound, flac, Sounds.restore(SoundPicture.decode(SoundPicture.encode(sound))).data)) {
+                val picture = Png.read(DirectSound.toPicture(from))!!
+                assertEquals(listOf(expected.width, expected.height, expected.channels), listOf(picture.width, picture.height, picture.channels))
+                assertArrayEquals(name, expected.data, picture.data)
+            }
+            for (bits in 1..3) for (cover in listOf(sound, flac)) {
+                val hidden = steg.hide(cover, "meet at noon".toByteArray(), bits = bits).data
+                val picture = DirectSound.toPicture(hidden)
+                save("rebuilt-$name$bits${if (cover === flac) "f" else "w"}.png", picture)
+                assertEquals("meet at noon", String(steg.reveal(picture).data))
+                val inPicture = steg.hide(file, "meet at noon".toByteArray(), bits = bits).data
+                assertEquals("meet at noon", String(steg.reveal(DirectSound.fromPicture(inPicture, mono = mono)).data))
+            }
+        }
+        assertArrayEquals(Png.read(resource("picture_rgb.png"))!!.data, Png.read(DirectSound.toPicture(resource("direct_rgb.flac")))!!.data)
+        assertThrows(Ds2pException::class.java) { DirectSound.fromPicture(resource("photo_jpeg.dng")) }
+        assertThrows(Ds2pException::class.java) { DirectSound.toPicture(resource("pcm16.wav")) }
+        assertThrows(Ds2pException::class.java) { steg.reveal(resource("picture_rgb.png")) }
+    }
+
+    @Test
+    fun editedSoundsBecomePictures() {
+        val sound = resource("direct_rgb.wav")
+        val expected = Png.read(resource("picture_rgb.png"))!!.data
+        val info = Wav.parse(sound)
+        val list = Wav.chunks(sound).first { it.id == "LIST" }
+        val comment = "LIST" to listOf(sound.copyOfRange(list.start, list.end))
+        val count = info.end - info.start
+        for ((width, float) in listOf(2 to false, 3 to false, 4 to false, 4 to true, 8 to true)) {
+            val data = ByteArray(count * width)
+            for (i in 0 until count) {
+                val value = sound.u8(info.start + i) - 128
+                when {
+                    !float -> data[(i + 1) * width - 1] = value.toByte()
+                    width == 4 -> data.put32(4 * i, (value / 128f).toRawBits().toLong())
+                    else -> (value / 128.0).toRawBits().let { data.put32(8 * i, it); data.put32(8 * i + 4, it ushr 32) }
+                }
+            }
+            val edited = Wav.build(data, float, 2, 48000, width, comment)
+            assertArrayEquals("$width $float", expected, Png.read(DirectSound.toPicture(edited))!!.data)
+        }
+        val samples = sound.copyOfRange(info.start, info.end)
+        fun toPicture(data: ByteArray, channels: Int = 2) = Png.read(DirectSound.toPicture(Wav.build(data, false, channels, 48000, 1, comment)))!!
+        assertEquals(-128, toPicture(samples.copyOf(count * 6 / 10)).data.last().toInt()) // silence is grey
+        assertThrows(Ds2pException::class.java) { toPicture(samples.copyOf(count * 4 / 10)) }
+        assertThrows(Ds2pException::class.java) { toPicture(samples, channels = 1) }
+    }
+
+    @Test
     fun showsPreviews() {
         val sound = Preview.embedded(resource("flac_picture.dng"), 1024)!!
         assertEquals(1, sound.channels)

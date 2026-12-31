@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import rawpy
 import soundfile
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -34,6 +35,10 @@ def raw_pixels(data):
         return raw.raw_image_visible.astype(int)
 
 
+def pixels(picture):
+    return np.array(Image.open(io.BytesIO(picture)))
+
+
 checked = 0
 for path in sorted(MADE.glob("*")):
     kind, _, name = path.name.partition("-")
@@ -53,6 +58,11 @@ for path in sorted(MADE.glob("*")):
     elif kind == "sonify":
         photo = ds2p.restore_photo(data)
         assert photo == original(Path(name).with_suffix(ds2p.photo.photo_suffix(photo))), path
+    elif kind == "direct":
+        picture = original("picture_" + name.partition(".")[0] + ".png")
+        assert np.array_equal(pixels(ds2p.sound_to_picture(data)), pixels(picture)), path
+    elif kind == "rebuilt":  # hidden in the sound by Kotlin
+        assert ds2p.reveal(data).data == b"meet at noon", path
     elif kind == "hide":
         secret = ds2p.reveal(data, "zażółć")
         assert secret == (original("secret.wav"), "secret.wav"), path

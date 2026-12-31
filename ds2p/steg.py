@@ -11,9 +11,10 @@ from typing import NamedTuple, Optional
 
 import numpy as np
 
-from . import codec, crypt, wav
+from . import codec, crypt, direct, wav
 from .covers import open_cover
 from .errors import ChecksumError, Ds2pError, PasswordError
+from .photo import photo_suffix
 
 MODES = (1, 2, 3)
 HEADER = struct.Struct("<4sBBQ32s")  # magic, bits, packing, size, SHA-256
@@ -104,15 +105,16 @@ def reveal(carrier: bytes, password: Optional[str] = None) -> Secret:
     Raises PasswordError if the secret is encrypted and `password` is missing or
     wrong. The password is ignored if the secret is not encrypted.
     """
-    low = open_cover(carrier).low
-    nothing = Ds2pError("nothing is hidden in this file, or it was changed afterwards")
-    if low.size < HEADER_SAMPLES:
-        raise nothing
-    magic, bits, packing, size, checksum = HEADER.unpack(
-        _get(low[:HEADER_SAMPLES], HEADER.size, 1)
-    )
-    if magic != MAGIC or bits not in MODES or size > _capacity(low.size, bits):
-        raise nothing
+    for low in _views(carrier):
+        if low.size < HEADER_SAMPLES:
+            continue
+        magic, bits, packing, size, checksum = HEADER.unpack(
+            _get(low[:HEADER_SAMPLES], HEADER.size, 1)
+        )
+        if magic == MAGIC and bits in MODES and size <= _capacity(low.size, bits):
+            break
+    else:
+        raise Ds2pError("nothing is hidden in this file, or it was changed afterwards")
     content = _get(low[HEADER_SAMPLES:], size, bits)
     if hashlib.sha256(content).digest() != checksum:
         raise ChecksumError("the hidden data is damaged: the file was changed after hiding it")
@@ -129,6 +131,27 @@ def reveal(carrier: bytes, password: Optional[str] = None) -> Secret:
     except (zlib.error, struct.error) as e:
         raise Ds2pError("the hidden data is damaged") from e
     return Secret(codec.decode(data) if packing == PICTURE else data, name)
+
+
+def _views(carrier):
+    """Yield the lowest bytes in every order in which data can be hidden in them.
+
+    Pictures can become sounds directly and the other way round, with the same bytes
+    in a different order.
+    """
+    yield open_cover(carrier).low
+    try:
+        yield from _converted_views(carrier)
+    except Ds2pError:
+        pass  # not convertible, so nothing can be hidden this way
+
+
+def _converted_views(carrier):
+    if direct.is_direct(carrier):
+        yield open_cover(direct.sound_to_picture(carrier)).low
+    elif photo_suffix(carrier) == ".png":
+        for mono in (False, True):
+            yield open_cover(direct.picture_to_sound(carrier, mono=mono)).low
 
 
 def _put(low, data, bits):

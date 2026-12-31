@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import ds2p.core.DirectSound
 import ds2p.core.Ds2pException
 import ds2p.core.FileKind
 import ds2p.core.PasswordException
@@ -54,6 +55,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var kind by mutableStateOf(FileKind.OTHER)
         private set
+
+    /** JPEG and PNG can become sound in two ways, DNG only in one. */
+    val isPicture get() = source?.let { DirectSound.isPicture(it.data) } == true
 
     // Hide
     var cover by mutableStateOf<PickedFile?>(null)
@@ -164,7 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun convert(rate: Int, mono: Boolean, keepPhoto: Boolean, flac: Boolean) {
+    fun convert(rate: Int, mono: Boolean, keepPhoto: Boolean, flac: Boolean, direct: Boolean) {
         val file = source ?: return
         val action = kind
         run({
@@ -172,7 +176,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 FileKind.SOUND -> Result("${file.stem}.dng", picture(file), exact = true)
                 FileKind.SOUND_WITH_PHOTO -> PhotoSound.restore(file.data).let { Result(file.stem + PhotoSound.suffix(it), it) }
                 FileKind.SOUND_PICTURE -> Sounds.restore(SoundPicture.decode(file.data)).let { Result(file.stem + it.suffix, it.data) }
-                FileKind.PHOTO -> Result(
+                FileKind.DIRECT_SOUND -> Result("${file.stem}.png", DirectSound.toPicture(file.data), exact = true)
+                FileKind.PHOTO -> if (direct && isPicture) Result(
+                    file.stem + if (flac) ".flac" else ".wav",
+                    DirectSound.fromPicture(file.data, rate, flac, mono, ::decodePicture),
+                    exact = true,
+                ) else Result(
                     file.stem + if (flac) ".flac" else ".wav",
                     PhotoSound.sonify(file.data, rate, keepPhoto, mono, flac, ::decodePicture),
                     exact = keepPhoto,
