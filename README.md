@@ -168,6 +168,30 @@ From Python: `ds2p.space(cover)`, `ds2p.hide(cover, secret, name, bits, password
 and `ds2p.reveal(file, password)`; for several secrets `ds2p.hide_all(cover, items)`,
 `ds2p.find(file)` and `ds2p.reveal(file, password, bits=(2, 3))`.
 
+## Live: files as sound
+
+`ds2p` and the Android app can send any file through a loudspeaker to a microphone. It arrives
+bit for bit or not at all.
+
+```sh
+pip install '.[live]'          # on Linux also PortAudio, e.g. apt install libportaudio2
+
+ds2p listen                    # on the receiver first; saves the file under its own name
+ds2p send photo.jpg            # on the other one; press Ctrl+C when it has arrived
+```
+
+- It works between computers and phones in both directions (**Live** tab of the app).
+- Fast mode sends about 24 kB per minute, `send --robust` about 13 kB, for noise and echo.
+- After the file, recovery data follows until you stop. It replaces anything that got lost.
+- `--device` chooses the loudspeaker or microphone; `python -m sounddevice` lists them. Turn off
+  noise suppression for the microphone, as it is made for voices.
+- `send --save sound.wav` writes the sound to a file, `listen --recording sound.wav` reads one.
+  Both work without PortAudio.
+- The sound is not encrypted. Use `hide --password` first and send the result if that matters.
+
+How it works is described in [android/README.md](android/README.md#files-as-sound). From Python:
+`ds2p.AirSender(data, name)` yields sound, `ds2p.AirReceiver().add(samples)` returns files.
+
 ## Tests
 
 ```sh

@@ -1,5 +1,6 @@
 package ds2p.core
 
+import java.io.File
 import java.util.Random
 import kotlin.math.PI
 import kotlin.math.floor
@@ -140,6 +141,27 @@ class AirTest {
             assertEquals(receiver.progress!!.needed, receiver.progress!!.received)
             // The sender goes on, but the file comes only once.
             assertTrue(receiver.add(sound(sender, 4)).isEmpty())
+        }
+    }
+
+    @Test
+    fun exchangesWithPython() {
+        for (name in listOf("fast", "robust")) {
+            val wav = File("src/test/resources/air_$name.wav").readBytes()
+            val info = Wav.parse(wav)
+            val sound = ShortArray((info.end - info.start) / 2) { wav.u16(info.start + 2 * it).toShort() }
+            val got = AirReceiver().add(sound + ShortArray(20_000)).single()
+            assertEquals("zdjęcie-$name.bin", got.name)
+            assertArrayEquals(File("src/test/resources/secret.wav").readBytes().copyOf(if (name == "fast") 700 else 200), got.data)
+        }
+        // For check_interop.py; the first packets are missing.
+        for (speed in Speed.entries) {
+            val sender = AirSender(File("src/test/resources/secret.wav").readBytes(), "zdjęcie.wav", speed)
+            repeat(2) { sender.next() }
+            val sound = sound(sender, sender.packets)
+            val bytes = ByteArray(sound.size * 2) { (sound[it / 2].toInt() shr 8 * (it % 2)).toByte() }
+            File("build/interop").mkdirs()
+            File("build/interop/air-$speed.wav").writeBytes(Sounds.wav16(bytes, 1, AirSender.RATE))
         }
     }
 

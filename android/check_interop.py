@@ -48,6 +48,11 @@ for path in sorted(MADE.glob("*")):
     if kind == "layer":
         bits = tuple(map(int, name.partition("-")[2]))
         assert ds2p.reveal(data, bits=bits).data == made(f"expected_{path.name}"), path
+    elif kind == "air":
+        info = ds2p.wav.parse(data)
+        sound = np.frombuffer(data[info.start : info.end], "<i2")
+        files = ds2p.AirReceiver().add(np.append(sound, np.zeros(ds2p.air.RATE)))
+        assert files == [("zdjęcie.wav", original("secret.wav"))], path
     elif kind == "encode":
         assert ds2p.decode(data) == original(Path(name).with_suffix(".wav")), path
         assert np.array_equal(raw_pixels(data), dng.read(data)[0]), path

@@ -31,7 +31,8 @@ This is a digital modem, not SSTV, so it does not work with SSTV apps such as Ro
 - In the end the receiver compares the SHA-256 of the file.
 
 Fast mode sends about 24 kB per minute, robust mode about 13 kB. The sound is not encrypted: anyone in the room
-can record it. Hide the file with a password first if that matters. The command-line version cannot do this.
+can record it. Hide the file with a password first if that matters. The command line can do the same
+with `ds2p send` and `ds2p listen`.
 In the simulations of `AirTest`, packets survive echo, hum, noise as strong as the sound (robust mode) and clocks
 that differ by 0.02 %.
 

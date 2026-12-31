@@ -1,9 +1,12 @@
 import argparse
 import getpass
 import sys
+from itertools import islice
 from pathlib import Path
 
-from . import steg
+import numpy as np
+
+from . import air, live, sounds, steg, wav
 from .codec import ChecksumError, decode, encode
 from .direct import is_direct, picture_to_sound, sound_to_picture
 from .errors import Ds2pError, NoSoundError, PasswordError
@@ -44,6 +47,7 @@ def main(argv=None) -> int:
     son.add_argument("--flac", action="store_true",
                      help="write FLAC, which is smaller (implied by a .flac output name)")
     _add_steganography(commands)
+    _add_live(commands)
     args = parser.parse_args(argv)
     if args.command == "sonify" and args.direct and args.sound_only:
         parser.error("--direct never stores a copy of the photo, so --sound-only has no meaning")
@@ -133,6 +137,23 @@ def _add_steganography(commands):
     reveal.add_argument("-f", "--force", action="store_true",
                         help="overwrite an existing output file")
     reveal.set_defaults(run=_reveal)
+
+
+def _add_live(commands):
+    send = commands.add_parser("send", help="send a file as sound to a phone or computer nearby")
+    send.add_argument("input", type=Path)
+    send.add_argument("--robust", action="store_true", help="half as fast, for noise and echo")
+    send.add_argument("--save", type=Path, metavar="WAV", help="write the sound to a file instead of playing it")
+    send.add_argument("--device", help="loudspeaker, by number or part of its name")
+    send.add_argument("-f", "--force", action="store_true", help="overwrite an existing output file")
+    send.set_defaults(run=_send)
+
+    listen = commands.add_parser("listen", help="receive a file that is sent as sound")
+    listen.add_argument("output", type=Path, nargs="?", help="default: the name of the file that is sent")
+    listen.add_argument("--recording", type=Path, metavar="FILE", help="take the sound from a file")
+    listen.add_argument("--device", help="microphone, by number or part of its name")
+    listen.add_argument("-f", "--force", action="store_true", help="overwrite an existing output file")
+    listen.set_defaults(run=_listen)
 
 
 def _add_password(command, text):
@@ -282,13 +303,112 @@ def _show(args, secret, where):
             # Hidden text may come from anyone: keep it from controlling the terminal.
             print(where + "".join(c if c.isprintable() or c in "\n\t" else "\ufffd" for c in text))
             return
-        # The same goes for the name, which must not lead to another folder.
-        name = secret.name.replace("\\", "/").rsplit("/", 1)[-1]
-        if name in ("", ".", "..") or not name.isprintable() or ":" in name:
+        name = _safe_name(secret.name)
+        if name is None:
             raise Ds2pError("the hidden file has an unsafe name; give an output name")
         output = args.input.with_name(name)
     _write(output, secret.data, args.force)
     print(f"{where}{args.input} -> {output} ({len(secret.data):,} bytes)")
+
+
+def _safe_name(name):
+    """Return a name from someone else without folders, or None if it is unsafe."""
+    name = name.replace("\\", "/").rsplit("/", 1)[-1]
+    return None if name in ("", ".", "..") or not name.isprintable() or ":" in name else name
+
+
+def _time(seconds):
+    minutes, seconds = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
+
+
+def _status(text, end=""):
+    if sys.stderr.isatty():
+        print(f"\r{text:<70}", end=end, file=sys.stderr, flush=True)
+
+
+def _send(args):
+    sender = air.AirSender(args.input.read_bytes(), args.input.name, air.ROBUST if args.robust else air.FAST)
+    if args.save:
+        # A quarter more than needed, in case something gets lost.
+        count = sender.packets + sender.packets // 4 + 2
+        samples = np.concatenate([*islice(sender, count), np.zeros(air.RATE // 2, "<i2")])
+        _write(args.save, sounds.build(samples.tobytes(), "int", 1, air.RATE, 2), args.force)
+        print(f"{args.input} -> {args.save} ({_time(len(samples) / air.RATE)})")
+        return 0
+    print(f"Sending {args.input}, which takes at least {_time(sender.seconds)}. "
+          "Press Ctrl+C when it has arrived.")
+
+    def pieces():
+        for number, piece in enumerate(sender):
+            if number < sender.packets:
+                _status(f"{number} of {sender.packets} parts")
+            else:
+                _status("everything was sent once, now recovery data")
+            yield piece
+
+    try:
+        live.play(pieces(), args.device)
+    except KeyboardInterrupt:
+        _status("stopped", "\n")
+    return 0
+
+
+def _listen(args):
+    if args.output and args.output.exists() and not args.force:
+        raise FileExistsError(17, "exists", str(args.output))
+    receiver = air.AirReceiver()
+    if args.recording:
+        pieces = [*_samples(args.recording.read_bytes()), np.zeros(air.RATE)]
+    else:
+        pieces = live.record(args.device)
+        print("Listening. Press Ctrl+C to stop.")
+    try:
+        for piece in pieces:
+            files = receiver.add(piece)
+            if receiver.progress:
+                _status("{} of {} parts".format(*receiver.progress))
+            if files:
+                break
+        else:
+            _status("")
+            if receiver.progress:
+                raise Ds2pError("the recording is not complete: it has {} of {} parts".format(*receiver.progress))
+            raise Ds2pError("there is no file in this recording")
+    except KeyboardInterrupt:
+        _status("stopped", "\n")
+        return 1
+    _status("", "\r")
+    file = files[0]
+    output = args.output
+    if output is None:
+        output = name = Path(_safe_name(file.name) or "received.bin")
+        number = 0
+        # Receiving takes long, so do not fail because of the name.
+        while output.exists() and not args.force:
+            number += 1
+            output = name.with_name(f"{name.stem} ({number}){name.suffix}")
+    _write(output, file.data, args.force)
+    print(f"{output} has arrived ({len(file.data):,} bytes)")
+    return 0
+
+
+def _samples(recording):
+    """Yield the sound of a file in pieces, mono and at the rate of the receiver."""
+    data = sounds.to_wav(recording)
+    info = wav.parse(data)
+    if info.kind == "float":
+        samples = np.frombuffer(data[info.start : info.end], f"<f{info.sample_bytes}") * 32767.0
+    else:
+        samples = sounds.integers(data[info.start : info.end], info.sample_bytes)
+        samples = samples / 2.0 ** (8 * info.sample_bytes - 16)
+    samples = samples.reshape(-1, info.channels).mean(axis=1)
+    if info.rate != air.RATE:
+        places = np.arange(int(len(samples) * air.RATE / info.rate)) * info.rate / air.RATE
+        samples = np.interp(places, np.arange(len(samples)), samples)
+    for start in range(0, len(samples), air.RATE):
+        yield samples[start : start + air.RATE]
 
 
 def _write(path, data, force):

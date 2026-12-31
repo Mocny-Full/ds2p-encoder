@@ -11,6 +11,7 @@ requires-python = ">=3.12"
 dependencies = ["numpy", "rawpy", "soundfile", "pillow", "cryptography", "av", "imagecodecs>=2026.11.11"]
 
 [project.optional-dependencies]
+live = ["sounddevice"]
 test = ["pytest", "tifffile"]
 
 [project.scripts]
