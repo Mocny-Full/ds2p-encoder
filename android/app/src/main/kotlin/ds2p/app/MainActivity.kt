@@ -7,7 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.annotation.StringRes
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -209,7 +208,7 @@ private fun Outcome(model: MainViewModel) {
         Text(stringResource(R.string.revealed_text), style = MaterialTheme.typography.titleMedium)
         SelectionContainer { Text(it) }
     }
-    val launcher = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { it?.let(model::save) }
+    val launcher = rememberLauncherForActivityResult(SaveDocument()) { it?.let(model::save) }
     model.result?.let { result ->
         Button({ launcher.launch(result.name) }, enabled = !model.busy) {
             Text(stringResource(R.string.save, "${result.name} (${model.size(result.data.size)})"))

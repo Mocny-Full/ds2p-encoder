@@ -1,14 +1,19 @@
 package ds2p.app
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import androidx.activity.result.contract.ActivityResultContract
 import ds2p.core.Picture
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.Locale
 
 /** A file the user has picked. */
 class PickedFile(val name: String, val data: ByteArray) {
@@ -26,6 +31,27 @@ fun Context.readFile(uri: Uri): PickedFile {
 fun Context.writeFile(uri: Uri, data: ByteArray) {
     // "wt" also shortens a longer file that is being replaced.
     contentResolver.openOutputStream(uri, "wt")?.use { it.write(data) } ?: throw IOException("no access")
+}
+
+/** Asks where to save a file; the input is the suggested name. */
+class SaveDocument : ActivityResultContract<String, Uri?>() {
+    override fun createIntent(context: Context, input: String): Intent =
+        Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(mimeType(input))
+            .putExtra(Intent.EXTRA_TITLE, input)
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+        intent?.data.takeIf { resultCode == Activity.RESULT_OK }
+
+    /**
+     * If the name is taken, Android adds a number. It only puts it before the extension, as in
+     * "photo (1).dng", if the type is exactly the one it knows for this extension.
+     */
+    private fun mimeType(name: String): String {
+        val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+    }
 }
 
 /** Decodes JPEG and other pictures. ImageDecoder turns them upright. */
