@@ -1,0 +1,93 @@
+import io
+import struct
+
+import numpy as np
+import pytest
+
+from ds2p import ChecksumError, Ds2pError, decode, dng, encode
+from ds2p.cli import main
+
+
+def make_wav(data, tag=1, channels=1, width=2, rate=48000, tail=b"", size=None):
+    fmt = struct.pack("<HHIIHH", tag, channels, rate, rate * channels * width,
+                      channels * width, width * 8)
+    body = b"WAVEfmt " + struct.pack("<I", 16) + fmt + b"data"
+    body += struct.pack("<I", len(data) if size is None else size) + data + tail
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+def noise(n):
+    return np.random.default_rng(1).bytes(n)
+
+
+# Random bytes also cover NaNs, infinities and extreme sample values.
+@pytest.mark.parametrize("tag,width", [(1, 1), (1, 2), (1, 3), (1, 4), (3, 4), (3, 8)])
+@pytest.mark.parametrize("channels", [1, 2, 6])
+@pytest.mark.parametrize("frames", [0, 1, 5000, 30001])
+def test_roundtrip(tag, width, channels, frames):
+    original = make_wav(noise(frames * channels * width), tag, channels, width)
+    assert decode(encode(original)) == original
+
+
+@pytest.mark.parametrize("original", [
+    make_wav(noise(2000), tail=b"LIST\4\0\0\0abcd"),
+    make_wav(noise(2001)),  # incomplete last sample
+    make_wav(noise(2000), size=0xFFFFFFFF),  # streamed, unknown length
+])
+def test_unusual_files_are_restored_exactly(original):
+    assert decode(encode(original)) == original
+
+
+def test_samples_map_directly_to_pixels():
+    data = np.array([[-32768, 1], [0, 2], [32767, 3]], "<i2")
+    pixels, _ = dng.read(encode(make_wav(data.tobytes(), channels=2), width=64))
+    rows = pixels.shape[0] // 2
+    assert pixels[0, :4].tolist() == [0, 32768, 65535, 32768]
+    assert pixels[rows, :3].tolist() == [32769, 32770, 32771]
+
+
+def test_float_brightness_follows_waveform():
+    data = np.array([-1, -0.5, 0, 0.5, 1], "<f4")
+    pixels, _ = dng.read(encode(make_wav(data.tobytes(), tag=3, width=4)))
+    row = pixels[0, :5].astype(int)
+    assert (np.diff(row) > 0).all() and row[2] == 32768
+
+
+def test_edited_picture():
+    picture = bytearray(encode(make_wav(noise(200_000))))
+    picture[-150_000] ^= 1
+    with pytest.raises(ChecksumError):
+        decode(bytes(picture))
+    assert len(decode(bytes(picture), verify=False)) == 200_044
+
+
+@pytest.mark.parametrize("bad", [b"", b"hello", make_wav(b"", tag=2), make_wav(b"")[:30]])
+def test_encode_rejects(bad):
+    with pytest.raises(Ds2pError):
+        encode(bad)
+
+
+def test_decode_rejects_damaged_files():
+    picture = encode(make_wav(noise(2000)))
+    for cut in [*range(0, 1200, 7), len(picture) - 1]:
+        with pytest.raises(Ds2pError):
+            decode(picture[:cut])
+
+
+def test_cli(tmp_path, capsys):
+    source, picture = tmp_path / "a.wav", tmp_path / "a.dng"
+    source.write_bytes(make_wav(noise(2000)))
+    assert main(["encode", str(source)]) == 0
+    assert main(["encode", str(source)]) == 1
+    assert "already exists" in capsys.readouterr().err
+    assert main(["decode", str(picture), str(tmp_path / "b.wav")]) == 0
+    assert (tmp_path / "b.wav").read_bytes() == source.read_bytes()
+
+
+@pytest.mark.parametrize("frames", [1, 100_000])
+def test_opens_in_libraw(frames):
+    rawpy = pytest.importorskip("rawpy")
+    picture = encode(make_wav(noise(frames * 4), channels=2))
+    with rawpy.imread(io.BytesIO(picture)) as raw:
+        assert np.array_equal(raw.raw_image, dng.read(picture)[0])
+        assert raw.postprocess().shape[:2] == raw.raw_image.shape
