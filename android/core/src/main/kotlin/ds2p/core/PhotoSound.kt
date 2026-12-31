@@ -152,8 +152,8 @@ internal fun deflate(data: ByteArray, level: Int = 6): ByteArray {
     }
 }
 
-/** Returns null if the data is damaged. */
-internal fun inflate(data: ByteArray, start: Int = 0): ByteArray? {
+/** Returns null if the data is damaged or larger than [limit]. */
+internal fun inflate(data: ByteArray, start: Int = 0, limit: Int = Int.MAX_VALUE): ByteArray? {
     val inflater = Inflater()
     try {
         inflater.setInput(data, start, data.size - start)
@@ -162,6 +162,7 @@ internal fun inflate(data: ByteArray, start: Int = 0): ByteArray? {
         while (!inflater.finished()) {
             val count = inflater.inflate(buffer)
             if (count == 0 && (inflater.needsInput() || inflater.needsDictionary())) return null
+            if (count > limit - out.size()) return null
             out.write(buffer, 0, count)
         }
         return out.toByteArray()

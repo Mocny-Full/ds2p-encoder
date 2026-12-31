@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.content.Intent
+import android.Manifest
 import android.net.Uri
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -24,7 +26,10 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
+import ds2p.core.AirReceiver
+import ds2p.core.AirSender
 import ds2p.core.FileKind
+import ds2p.core.Speed
 import ds2p.core.Steganography
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -41,6 +46,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowAudioRecord
+import org.robolectric.shadows.ShadowAudioTrack
 import org.robolectric.shadows.ShadowMediaPlayer
 
 @RunWith(RobolectricTestRunner::class)
@@ -181,6 +188,75 @@ class AppTest {
         compose.onNodeWithText("Remove").performScrollTo().performClick()
         assertTrue(model.queue.isEmpty())
         assertEquals(setOf(1, 2, 3), model.freeBits)
+    }
+
+    @Test
+    fun receivesFilesThroughTheMicrophone() {
+        val file = resource("hidden1.png").copyOf(3000)
+        val sender = AirSender(file, "../photo.png", Speed.FAST)
+        var piece = ShortArray(0)
+        var at = 0
+        var missed = 0
+        @Suppress("DEPRECATION")
+        ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
+            override fun readInShortArray(data: ShortArray, offset: Int, size: Int, blocking: Boolean): Int {
+                for (i in 0 until size) {
+                    if (at == piece.size) {
+                        piece = sender.next()
+                        if (missed++ in 3..5) piece.fill(0) // lost
+                        at = 0
+                    }
+                    data[offset + i] = piece[at++]
+                }
+                return size
+            }
+        })
+        compose.onNodeWithText("Live").performClick()
+        screenshot("live")
+        // Without the permission, Android asks; the test says no.
+        compose.runOnUiThread { model.listen() }
+        compose.waitUntil(20_000) { model.message != null }
+        assertEquals("The microphone cannot be used. Another app may be using it.", model.message)
+        assertFalse(model.listening)
+
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        compose.onNodeWithText("Listen").performScrollTo().performClick()
+        compose.waitUntil(30_000) { model.result != null }
+        assertEquals("photo.png", model.result!!.name)
+        assertArrayEquals(file, model.result!!.data)
+        compose.waitUntil(5_000) { !model.listening } // the microphone is off again
+        screenshot("live-received")
+    }
+
+    @Test
+    fun sendsFilesAsSound() {
+        val heard = ByteArrayOutputStream()
+        ShadowAudioTrack.addAudioDataListener { _, data, _ -> synchronized(heard) { heard.write(data) } }
+        act { model.selectTab(3) }
+        act { model.openOutgoing(uri("picture_jpeg.jpg")) }
+        compose.onNode(hasText("Send") and hasClickAction()).performScrollTo().performClick()
+        compose.waitUntil(20_000) { (model.sent ?: 0) > model.outgoing!!.packets + 2 }
+        screenshot("live-sending")
+        compose.onNodeWithText("Stop").performScrollTo().performClick()
+        compose.waitUntil(5_000) { model.sent == null }
+        val bytes = synchronized(heard) { heard.toByteArray() }
+        val samples = ShortArray(bytes.size / 2) { ((bytes[2 * it].toInt() and 0xFF) or (bytes[2 * it + 1].toInt() shl 8)).toShort() }
+        val got = AirReceiver().add(samples + ShortArray(20_000)).single()
+        assertEquals("picture_jpeg.jpg", got.name)
+        assertArrayEquals(resource("picture_jpeg.jpg"), got.data)
+
+        // Large pictures can be made smaller.
+        act { model.openOutgoing(uri("photo_plain.dng")) }
+        assertTrue(model.smaller!!.packets < model.outgoing!!.packets)
+        assertEquals("photo_plain-small.jpg", model.smaller!!.file.name)
+        compose.onNodeWithText("Shrink the picture first (faster, but loses detail)").performScrollTo().performClick()
+        screenshot("live-send")
+
+        // Leaving the tab stops the sound.
+        compose.onNode(hasText("Send") and hasClickAction()).performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.sent != null }
+        act { model.selectTab(0) }
+        compose.waitUntil(5_000) { model.sent == null }
     }
 
     @Test

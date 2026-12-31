@@ -32,16 +32,16 @@ fun Context.previewOf(file: ByteArray): ResultPreview? = try {
     null
 }
 
-private fun decodeSmall(file: ByteArray): Bitmap? {
+fun decodeSmall(file: ByteArray, side: Int = PREVIEW_SIDE): Bitmap? {
     // Android does not know the previews that ds2p writes, and not every raw format.
-    Preview.embedded(file, PREVIEW_SIDE)?.let { return bitmap(it) }
+    Preview.embedded(file, side)?.let { return bitmap(it) }
     return try {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(file))) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / PREVIEW_SIDE))
+            decoder.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / side))
         }
     } catch (_: IOException) {
-        Preview.raw(file, PREVIEW_SIDE)?.let(::bitmap)
+        Preview.raw(file, side)?.let(::bitmap)
     }
 }
 

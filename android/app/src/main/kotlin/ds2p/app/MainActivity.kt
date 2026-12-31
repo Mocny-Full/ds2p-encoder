@@ -1,5 +1,6 @@
 package ds2p.app
 
+import android.Manifest
 import android.net.Uri
 import android.os.Bundle
 import android.text.format.DateUtils
@@ -9,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.viewModels
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
@@ -46,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -69,8 +73,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import ds2p.core.AirSender
 import ds2p.core.FileKind
 import ds2p.core.PhotoSound
+import ds2p.core.Speed
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
@@ -97,7 +103,7 @@ class MainActivity : ComponentActivity() {
 private fun App(model: MainViewModel) {
     Column(Modifier.safeDrawingPadding().imePadding()) {
         PrimaryTabRow(model.tab) {
-            listOf(R.string.tab_convert, R.string.tab_hide, R.string.tab_reveal).forEachIndexed { index, title ->
+            listOf(R.string.tab_convert, R.string.tab_hide, R.string.tab_reveal, R.string.tab_live).forEachIndexed { index, title ->
                 Tab(model.tab == index, { model.selectTab(index) }, enabled = !model.busy, text = { Text(stringResource(title)) })
             }
         }
@@ -108,7 +114,8 @@ private fun App(model: MainViewModel) {
             if (model.received != null) Received(model) else when (model.tab) {
                 0 -> ConvertTab(model)
                 1 -> HideTab(model)
-                else -> RevealTab(model)
+                2 -> RevealTab(model)
+                else -> LiveTab(model)
             }
             Outcome(model)
         }
@@ -124,6 +131,7 @@ private fun Received(model: MainViewModel) {
         Triple(R.string.received_cover, 1, model::openCover),
         Triple(R.string.received_secret, 1, model::openSecret),
         Triple(R.string.received_reveal, 2, model::openCarrier),
+        Triple(R.string.received_send, 3, model::openOutgoing),
     )) {
         OutlinedButton({ model.useReceived(index, open) }, Modifier.fillMaxWidth(), enabled = !model.busy) { Text(stringResource(title)) }
     }
@@ -281,6 +289,63 @@ private fun RevealTab(model: MainViewModel) {
         { model.reveal(password) },
         enabled = !model.busy && model.layer != null && (!model.passwordNeeded || password.isNotEmpty()),
     ) { Text(stringResource(R.string.reveal)) }
+}
+
+/** Sends and receives files as sound. */
+@Composable
+private fun LiveTab(model: MainViewModel) {
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(RequestPermission()) { if (it) model.listen() else model.denyMicrophone() }
+    // Android gives no sound from the microphone to apps in the background.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { model.stopLive() }
+    val view = LocalView.current
+    val active = model.listening || model.sent != null
+    DisposableEffect(active) {
+        view.keepScreenOn = active
+        onDispose { view.keepScreenOn = false }
+    }
+    Text(stringResource(R.string.live_intro))
+
+    Heading(R.string.receive)
+    if (model.listening) {
+        LinearProgressIndicator({ model.loudness }, Modifier.fillMaxWidth())
+        val progress = model.arriving
+        if (progress == null) {
+            Text(stringResource(R.string.waiting))
+        } else {
+            LinearProgressIndicator({ progress.received.toFloat() / progress.needed }, Modifier.fillMaxWidth())
+            Text(stringResource(R.string.arriving, progress.received, progress.needed))
+        }
+        Button(model::stopLive) { Text(stringResource(R.string.stop)) }
+    } else {
+        Button(
+            { if (context.mayRecord) model.listen() else permission.launch(Manifest.permission.RECORD_AUDIO) }, enabled = !model.busy,
+        ) { Text(stringResource(R.string.listen)) }
+    }
+
+    Heading(R.string.send)
+    var small by rememberSaveable { mutableStateOf(false) }
+    var speed by rememberSaveable { mutableStateOf(Speed.FAST) }
+    val sent = model.sent
+    if (sent == null) FileButton(R.string.choose_file, model.outgoing?.file, model, model::openOutgoing)
+    val whole = model.outgoing ?: return
+    val file = model.smaller?.takeIf { small } ?: whole
+    if (sent == null) {
+        model.smaller?.let { SwitchRow(R.string.shrink, small) { on -> small = on } }
+        for ((choice, title) in listOf(Speed.FAST to R.string.speed_fast, Speed.ROBUST to R.string.speed_robust)) {
+            val time = DateUtils.formatElapsedTime(AirSender.seconds(file.packets, choice))
+            Choice(stringResource(title, time), speed == choice) { speed = choice }
+        }
+        if (AirSender.seconds(file.packets, speed) > 600) Text(stringResource(R.string.long_time))
+        Text(stringResource(R.string.send_hint))
+        Button({ model.send(small, speed) }, enabled = !model.busy) { Text(stringResource(R.string.send)) }
+    } else {
+        LinearProgressIndicator({ minOf(1f, sent.toFloat() / file.packets) }, Modifier.fillMaxWidth())
+        Text(
+            if (sent < file.packets) stringResource(R.string.sending, sent, file.packets) else stringResource(R.string.sending_recovery)
+        )
+        Button(model::stopLive) { Text(stringResource(R.string.stop)) }
+    }
 }
 
 /** Progress, messages and results, the same on every tab. */

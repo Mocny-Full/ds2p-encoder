@@ -6,21 +6,27 @@ import android.net.Uri
 import android.text.format.Formatter
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import ds2p.core.AirReceiver
+import ds2p.core.AirSender
 import ds2p.core.DirectSound
 import ds2p.core.Ds2pException
 import ds2p.core.FileKind
 import ds2p.core.PhotoSound
 import ds2p.core.SoundPicture
 import ds2p.core.Sounds
+import ds2p.core.Speed
 import ds2p.core.Steganography
 import java.io.IOException
 import java.text.NumberFormat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -29,6 +35,9 @@ class Result(val name: String, val data: ByteArray, val exact: Boolean = false)
 
 /** A secret that waits to be hidden together with others, on [bits] of its own. */
 class Queued(val item: Steganography.Item, val bits: Set<Int>, val size: Int)
+
+/** A file to be sent as sound; [packets] is how many that takes at least. */
+class Outgoing(val file: PickedFile, val packets: Int)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val steganography = Steganography(::decodePicture, ::decodeSound)
@@ -92,6 +101,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var revealedText by mutableStateOf<String?>(null)
         private set
 
+    // Live
+    private var live: Job? = null
+    var listening by mutableStateOf(false)
+        private set
+    var loudness by mutableFloatStateOf(0f)
+        private set
+
+    /** Of the file that is being received, or null before its first packet. */
+    var arriving by mutableStateOf<AirReceiver.Progress?>(null)
+        private set
+    var outgoing by mutableStateOf<Outgoing?>(null)
+        private set
+
+    /** The same as a small JPEG, if it is a picture. */
+    var smaller by mutableStateOf<Outgoing?>(null)
+        private set
+
+    /** The number of packets sent so far, or null if nothing is being sent. */
+    var sent by mutableStateOf<Int?>(null)
+        private set
+
     private fun text(@StringRes id: Int, vararg values: Any) = getApplication<Application>().getString(id, *values)
 
     fun size(bytes: Int): String = Formatter.formatShortFileSize(getApplication(), bytes.toLong())
@@ -105,6 +135,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() = clearOutcome()
+
+    /** Does one live job at a time; a new one waits until the last has let go of the sound hardware. */
+    private fun startLive(work: suspend () -> Unit, @StringRes error: Int, end: () -> Unit) {
+        val last = live
+        clearOutcome()
+        live = viewModelScope.launch {
+            last?.cancelAndJoin()
+            try {
+                work()
+            } catch (_: IOException) {
+                message = text(error)
+            } catch (_: OutOfMemoryError) {
+                message = text(R.string.error_memory)
+            } finally {
+                end()
+            }
+        }
+    }
+
+    fun stopLive() {
+        live?.cancel()
+    }
+
+    /** Receives one file through the microphone. */
+    fun listen() {
+        if (busy) return
+        val receiver = AirReceiver()
+        startLive({
+            listening = true
+            var file: AirReceiver.File? = null
+            getApplication<Application>().listen { samples, count ->
+                file = receiver.add(samples, count).firstOrNull()
+                val level = loudness(samples, count)
+                withContext(Dispatchers.Main) {
+                    loudness = level
+                    arriving = receiver.progress
+                }
+                file == null
+            }
+            file?.let {
+                val name = Steganography.Secret(it.data, it.name).safeName ?: text(R.string.unnamed)
+                message = text(R.string.arrived)
+                finish(Result(name, it.data))
+            }
+        }, R.string.error_microphone) {
+            listening = false
+            loudness = 0f
+            arriving = null
+        }
+    }
+
+    fun denyMicrophone() {
+        clearOutcome()
+        message = text(R.string.microphone_denied)
+    }
+
+    fun openOutgoing(uri: Uri) {
+        stopLive()
+        outgoing = null
+        smaller = null
+        fun prepare(file: PickedFile) = Outgoing(file, AirSender(file.data, file.name, Speed.FAST).packets)
+        run({ read(uri).let { prepare(it) to shrink(it)?.let(::prepare) } }) { (file, small) ->
+            outgoing = file
+            smaller = small
+        }
+    }
+
+    /** Sends the file as sound until [stopLive]. */
+    fun send(small: Boolean, speed: Speed) {
+        if (busy) return
+        val file = (if (small) smaller else outgoing)?.file ?: return
+        startLive({
+            sent = 0
+            val sender = withContext(Dispatchers.Default) { AirSender(file.data, file.name, speed) }
+            var count = 0
+            getApplication<Application>().send {
+                val done = count++
+                withContext(Dispatchers.Main) { sent = done }
+                sender.next()
+            }
+        }, R.string.error_loudspeaker) { sent = null }
+    }
 
     /** Shows a new result at once, and its preview when that is ready. */
     private fun finish(file: Result) {
@@ -145,7 +257,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectTab(index: Int) {
         if (busy || index == tab) return
         tab = index
+        stopLive()
         clearOutcome()
+        outgoing = null
+        smaller = null
         source = null
         cover = null
         secret = null

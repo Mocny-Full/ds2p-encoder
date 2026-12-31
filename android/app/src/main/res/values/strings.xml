@@ -4,6 +4,7 @@
     <string name="tab_convert">Convert</string>
     <string name="tab_hide">Hide</string>
     <string name="tab_reveal">Reveal</string>
+    <string name="tab_live">Live</string>
 
     <string name="choose_file">Choose file</string>
     <string name="save">Save</string>
@@ -22,6 +23,7 @@
     <string name="received_cover">Hide something in it</string>
     <string name="received_secret">Hide it in another file</string>
     <string name="received_reveal">Reveal what is hidden in it</string>
+    <string name="received_send">Send it to another phone as sound</string>
     <string name="received_drop">Cancel</string>
 
     <string name="convert_intro">Turn a sound (WAV, FLAC, AIFF, MP3, M4A) into a picture (DNG), a photo (DNG, JPEG, PNG) into sound, and back.</string>
@@ -84,4 +86,23 @@
     <string name="error_read">The file could not be read.</string>
     <string name="error_share">The file could not be shared.</string>
     <string name="error_write">The file could not be saved.</string>
+
+    <string name="live_intro">Send any file to another phone as sound. It arrives exactly as it was: errors are repaired and lost parts are sent again.</string>
+    <string name="receive">Receive</string>
+    <string name="listen">Listen</string>
+    <string name="stop">Stop</string>
+    <string name="waiting">Listening for a file…</string>
+    <string name="arriving">Receiving: %1$d of %2$d parts</string>
+    <string name="arrived">The file has arrived and is complete. The other phone can stop.</string>
+    <string name="microphone_denied">Receiving needs the microphone. If Android does not ask again, allow it in the settings of this app.</string>
+    <string name="error_microphone">The microphone cannot be used. Another app may be using it.</string>
+    <string name="send">Send</string>
+    <string name="shrink">Shrink the picture first (faster, but loses detail)</string>
+    <string name="speed_fast">Fast: at least %1$s</string>
+    <string name="speed_robust">Robust, for noise and echo: at least %1$s</string>
+    <string name="long_time">This takes very long. Smaller files suit sound better.</string>
+    <string name="send_hint">Put the phones close together, turn up the volume and tap Listen on the other phone first.</string>
+    <string name="sending">Sending: %1$d of %2$d parts</string>
+    <string name="sending_recovery">Everything was sent once. Recovery data follows until you stop. Stop when the other phone has the file.</string>
+    <string name="error_loudspeaker">The sound cannot be played. Another app may be using the loudspeaker.</string>
 </resources>
