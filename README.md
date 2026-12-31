@@ -19,6 +19,7 @@ ds2p sonify photo.dng photo.flac  # same sound, smaller file; also decodable
   of 16 (default: about 3:2).
 - `decode --no-verify` decodes a file that was edited or damaged.
 - `sonify --sound-only` leaves the original photo out of the sound.
+- `sonify --mono` makes one channel instead of stereo.
 - `sonify --flac` writes FLAC (also implied by an output name ending in .flac).
 - `sonify --rate N` sets the sample rate in Hz (default: 48000).
 - `-f` / `--force` overwrites an existing output file.
@@ -57,7 +58,8 @@ cannot read a DNG that other software has converted.
 `ds2p sonify` reads the unprocessed sensor data of a DNG photo and plays every
 pixel as one 16-bit sample, row by row as stored by the sensor (rotation is
 ignored). The sound is stereo: the left half of the photo plays on the left, the
-right half on the right. Brightness is centred on silence and scaled to full volume. DNGs
+right half on the right. With `--mono`, whole rows play in a single channel, which
+takes twice as long. Brightness is centred on silence and scaled to full volume. DNGs
 that hold colour pixels instead of sensor data use the average of the colours.
 
 A photo has many pixels: 24 megapixels last over 4 minutes at 48 kHz. A higher

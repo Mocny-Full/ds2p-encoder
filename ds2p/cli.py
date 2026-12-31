@@ -15,7 +15,7 @@ def main(argv=None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     enc = commands.add_parser("encode", help="WAV -> DNG")
     dec = commands.add_parser("decode", help="file made by ds2p -> the original WAV or DNG")
-    son = commands.add_parser("sonify", help="any DNG photo -> stereo WAV or FLAC, one sample per pixel")
+    son = commands.add_parser("sonify", help="any DNG photo -> WAV or FLAC, one sample per pixel")
     son.add_argument("--sound-only", action="store_true",
                      help="leave the photo out of the sound; it cannot be decoded")
     for sub, suffix in ((enc, ".dng"), (dec, None), (son, ".wav")):
@@ -31,6 +31,8 @@ def main(argv=None) -> int:
                      help="decode even if the file was edited or damaged")
     son.add_argument("--rate", type=int, default=DEFAULT_RATE,
                      help="sample rate in Hz; lower is slower and deeper (default: %(default)s)")
+    son.add_argument("--mono", action="store_true",
+                     help="one channel instead of left and right half of the photo")
     son.add_argument("--flac", action="store_true",
                      help="write FLAC, which is smaller (implied by a .flac output name)")
     args = parser.parse_args(argv)
@@ -42,7 +44,8 @@ def main(argv=None) -> int:
             result = encode(source, args.width)
         elif args.command == "sonify":
             flac = args.flac or (output is not None and output.suffix.lower() == ".flac")
-            result = sonify(source, args.rate, keep_photo=not args.sound_only, flac=flac)
+            result = sonify(source, args.rate, keep_photo=not args.sound_only,
+                             flac=flac, mono=args.mono)
             args.suffix = ".flac" if flac else ".wav"
         elif is_wav(source) or is_flac(source):
             result = restore_photo(source, verify=not args.no_verify)

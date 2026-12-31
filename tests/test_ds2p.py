@@ -123,8 +123,8 @@ def samples_of(wav):
     assert wav[36:40] == b"data"
     size = struct.unpack_from("<I", wav, 40)[0]
     channels, rate, byte_rate, align = struct.unpack_from("<HIIH", wav, 22)
-    assert (channels, byte_rate, align) == (2, rate * 4, 4)
-    return np.frombuffer(wav[44 : 44 + size], "<i2").astype(int).reshape(-1, 2)
+    assert (byte_rate, align) == (rate * channels * 2, channels * 2)
+    return np.frombuffer(wav[44 : 44 + size], "<i2").astype(int).reshape(-1, channels)
 
 
 def expected_sound(pixels):
@@ -154,6 +154,18 @@ def test_halves_of_photo_are_left_and_right():
     pixels[:, 192:] += np.random.default_rng(8).integers(0, 9000, (256, 192), np.uint16)
     left, right = samples_of(sonify(make_photo(pixels))).T
     assert not left.any() and np.abs(right).max() == 32767
+
+
+@pytest.mark.parametrize("flac", [False, True])
+def test_mono_plays_whole_rows(flac):
+    pixels = np.random.default_rng(9).integers(500, 60000, (256, 383), np.uint16)
+    photo = make_photo(pixels)
+    sound = sonify(photo, mono=True, flac=flac)
+    samples, _ = soundfile.read(io.BytesIO(sound), dtype="int16", always_2d=True)
+    centred = pixels.ravel() - pixels.mean()
+    assert samples.shape == (pixels.size, 1)
+    assert np.abs(samples[:, 0] - centred * 32767 / np.abs(centred).max()).max() <= 1
+    assert restore_photo(sound) == photo
 
 
 def test_sonify_flat_photo_is_silent():
@@ -277,6 +289,14 @@ def test_photo_larger_than_one_flac_block():
 def test_uncompressed_photo_is_packed():
     photo = smooth_photo()
     assert len(sonify(photo)) - len(sonify(photo, keep_photo=False)) < 0.95 * len(photo)
+
+
+def test_mono_cli(tmp_path):
+    photo = tmp_path / "p.dng"
+    photo.write_bytes(smooth_photo())
+    for options, channels in ([], 2), (["--mono"], 1):
+        assert main(["sonify", "-f", *options, str(photo)]) == 0
+        assert soundfile.info(tmp_path / "p.wav").channels == channels
 
 
 def test_flac_cli(tmp_path):

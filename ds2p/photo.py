@@ -26,18 +26,24 @@ FLAC_BLOCK_MAX = (1 << 24) - 1
 
 
 def sonify(
-    photo: bytes, rate: int = DEFAULT_RATE, keep_photo: bool = True, flac: bool = False
+    photo: bytes,
+    rate: int = DEFAULT_RATE,
+    keep_photo: bool = True,
+    flac: bool = False,
+    mono: bool = False,
 ) -> bytes:
     """Convert a raw photo to a stereo 16-bit WAV or FLAC, one sample per pixel.
 
     The left half of the photo is the left channel, the right half the right.
+    With `mono`, whole rows play one after another in a single channel.
 
     The sound also carries the photo itself for `restore_photo`, unless
     `keep_photo` is false.
     """
     if not 1 <= rate <= MAX_RATE:
         raise Ds2pError(f"sample rate must be between 1 and {MAX_RATE}")
-    samples = _normalise(_split(_sensor_pixels(photo)))
+    pixels = _sensor_pixels(photo)
+    samples = _normalise(pixels.reshape(-1, 1) if mono else _split(pixels))
     extra = _pack_photo(photo) if keep_photo else None
     return (_flac if flac else _wav)(samples, rate, extra)
 
