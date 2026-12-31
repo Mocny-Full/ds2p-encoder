@@ -8,6 +8,11 @@ permissions. Files are interchangeable with the command-line version.
   MP3 or M4A (saved as WAV), with an optional password. Shows the space in 1, 2 and 3-bit mode.
 - **Reveal**: get it back.
 
+Results can be played or looked at before saving. Files can come from the share button of
+other apps, and results can be shared with them. Results that must not change are shared as
+unknown data, so that other apps do not compress them. Shared copies stay in the cache of
+the app; when it starts, it deletes those older than an hour.
+
 Sounds can be WAV, FLAC, AIFF, MP3 or M4A. MP3 and M4A are read by the decoders of
 the phone, so ALAC in M4A usually does not work. Its FLAC files are slightly larger
 than those of the command-line version for some sounds.

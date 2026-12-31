@@ -1,6 +1,7 @@
 package ds2p.app
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.annotation.StringRes
@@ -23,8 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A finished file that waits to be saved. */
-class Result(val name: String, val data: ByteArray)
+/** A finished file that waits to be saved or shared. If it is [exact], any change by another app destroys what is in it. */
+class Result(val name: String, val data: ByteArray, val exact: Boolean = false)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val steganography = Steganography(::decodePicture, ::decodeSound)
@@ -37,6 +38,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var result by mutableStateOf<Result?>(null)
         private set
+    var preview by mutableStateOf<ResultPreview?>(null)
+        private set
+
+    /** A file from another app, until the user has chosen what to do with it. */
+    var received by mutableStateOf<Uri?>(null)
+        private set
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) { application.deleteOldShared() }
+    }
 
     // Convert
     var source by mutableStateOf<PickedFile?>(null)
@@ -66,13 +77,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun size(bytes: Int): String = Formatter.formatShortFileSize(getApplication(), bytes.toLong())
 
-    /** Runs [work] in the background, one job at a time, and shows what goes wrong. */
-    private fun <T> run(work: () -> T, done: (T) -> Unit) {
-        if (busy) return
-        busy = true
+    private fun clearOutcome() {
         message = null
         result = null
         revealedText = null
+        (preview as? ResultPreview.Sound)?.player?.release()
+        preview = null
+    }
+
+    override fun onCleared() = clearOutcome()
+
+    /** Shows a new result at once, and its preview when that is ready. */
+    private fun finish(file: Result) {
+        result = file
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.Default) { getApplication<Application>().previewOf(file.data) }
+            if (result === file) preview = found else (found as? ResultPreview.Sound)?.player?.release()
+        }
+    }
+
+    /** Runs [work] in the background, one job at a time, and shows what goes wrong. */
+    private fun <T> run(work: () -> T, keepResult: Boolean = false, done: (T) -> Unit) {
+        if (busy) return
+        busy = true
+        if (keepResult) message = null else clearOutcome()
         viewModelScope.launch {
             try {
                 done(withContext(Dispatchers.Default) { work() })
@@ -101,9 +129,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectTab(index: Int) {
         if (busy || index == tab) return
         tab = index
-        message = null
-        result = null
-        revealedText = null
+        clearOutcome()
         source = null
         cover = null
         secret = null
@@ -111,6 +137,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         carrier = null
         passwordNeeded = false
         space = emptyMap()
+    }
+
+    fun receive(uri: Uri) {
+        received = uri
+    }
+
+    /** Opens the received file on a tab with [open], or drops it. */
+    fun useReceived(index: Int, open: (Uri) -> Unit) {
+        val uri = received ?: return
+        if (busy) return
+        received = null
+        selectTab(index)
+        open(uri)
+    }
+
+    fun dropReceived() {
+        received = null
     }
 
     fun openSource(uri: Uri) {
@@ -126,16 +169,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val action = kind
         run({
             when (action) {
-                FileKind.SOUND -> Result("${file.stem}.dng", picture(file))
+                FileKind.SOUND -> Result("${file.stem}.dng", picture(file), exact = true)
                 FileKind.SOUND_WITH_PHOTO -> Result("${file.stem}.dng", PhotoSound.restore(file.data))
                 FileKind.SOUND_PICTURE -> Sounds.restore(SoundPicture.decode(file.data)).let { Result(file.stem + it.suffix, it.data) }
                 FileKind.PHOTO -> Result(
                     file.stem + if (flac) ".flac" else ".wav",
                     PhotoSound.sonify(file.data, rate, keepPhoto, mono, flac),
+                    exact = keepPhoto,
                 )
                 FileKind.OTHER -> throw Ds2pException(text(R.string.kind_other))
             }
-        }) { result = it }
+        }, done = ::finish)
     }
 
     private fun picture(file: PickedFile) = SoundPicture.encode(Sounds.toWav(file.data, ::decodeSound))
@@ -143,7 +187,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** For sounds made from a photo, which can also become a picture like any other sound. */
     fun makePicture() {
         val file = source ?: return
-        run({ Result("${file.stem}-sound.dng", picture(file)) }) { result = it }
+        run({ Result("${file.stem}-sound.dng", picture(file), exact = true) }, done = ::finish)
     }
 
     fun openCover(uri: Uri) {
@@ -172,7 +216,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         run({ steganography.hide(into.data, data, name, bits, password.ifEmpty { null }) }) {
             val share = NumberFormat.getPercentInstance().apply { maximumFractionDigits = 1 }
             message = text(R.string.hidden, size(it.used), it.bits, share.format(it.used.toDouble() / it.space))
-            result = Result("${into.stem}-hidden${it.suffix}", it.data)
+            finish(Result("${into.stem}-hidden${it.suffix}", it.data, exact = true))
         }
     }
 
@@ -190,7 +234,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 val name = it.safeName ?: text(R.string.unnamed)
                 message = text(R.string.revealed_file, name, size(it.data.size))
-                result = Result(name, it.data)
+                finish(Result(name, it.data))
             }
         }
     }
@@ -205,7 +249,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: SecurityException) {
                 throw Ds2pException(text(R.string.error_write), e)
             }
-        }) { message = text(R.string.saved) }
-        result = file // can be saved again, above all if this fails
+        }, keepResult = true) { message = text(R.string.saved) }
+    }
+
+    /** Prepares the result for other apps; [open] gets the intent that lets the user choose one. */
+    fun share(open: (Intent) -> Unit) {
+        val file = result ?: return
+        run({
+            try {
+                getApplication<Application>().shareIntent(file)
+            } catch (e: IOException) {
+                throw Ds2pException(text(R.string.error_share), e)
+            }
+        }, keepResult = true, done = open)
     }
 }

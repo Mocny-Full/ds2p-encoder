@@ -6,10 +6,23 @@
     <string name="tab_reveal">Reveal</string>
 
     <string name="choose_file">Choose file</string>
-    <string name="save">Save %1$s</string>
+    <string name="save">Save</string>
+    <string name="share">Share</string>
+    <string name="share_hint">When you share this, send it as a file or document. Apps that compress pictures or sounds destroy what is in it.</string>
+    <string name="preview">Preview</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="position">Position in the sound</string>
     <string name="saved">Saved.</string>
     <string name="working">Working…</string>
     <string name="file_line">%1$s (%2$s)</string>
+
+    <string name="received">What do you want to do with the shared file?</string>
+    <string name="received_convert">Convert it</string>
+    <string name="received_cover">Hide something in it</string>
+    <string name="received_secret">Hide it in another file</string>
+    <string name="received_reveal">Reveal what is hidden in it</string>
+    <string name="received_drop">Cancel</string>
 
     <string name="convert_intro">Turn a sound (WAV, FLAC, AIFF, MP3, M4A) into a picture (DNG), a DNG photo into sound, and back.</string>
     <string name="kind_sound">This is a sound. It can be stored as a picture. MP3 and M4A come back as WAV, other sounds in their own format.</string>
@@ -41,7 +54,7 @@
     <string name="password_different">The passwords are different.</string>
     <string name="password_warning">Without the password the secret is lost.</string>
     <string name="hide">Hide</string>
-    <string name="hidden">%1$s hidden in %2$d-bit mode, %3$s of the space used. Send it as a file: apps that compress pictures or sounds destroy the secret.</string>
+    <string name="hidden">%1$s hidden in %2$d-bit mode, %3$s of the space used.</string>
 
     <string name="reveal_intro">Get back what was hidden in a sound or picture.</string>
     <string name="reveal">Reveal</string>
@@ -53,5 +66,6 @@
 
     <string name="error_memory">This file is too large for the memory of this phone.</string>
     <string name="error_read">The file could not be read.</string>
+    <string name="error_share">The file could not be shared.</string>
     <string name="error_write">The file could not be saved.</string>
 </resources>

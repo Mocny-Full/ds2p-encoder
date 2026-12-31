@@ -2,19 +2,23 @@ package ds2p.app
 
 import android.net.Uri
 import android.os.Bundle
+import android.text.format.DateUtils
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.viewModels
 import androidx.annotation.StringRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -32,38 +36,53 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import ds2p.core.FileKind
 import ds2p.core.PhotoSound
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    private val model: MainViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Secrets must not show up in the overview of recent apps.
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
+        // Android repeats the intent when it recreates the screen.
+        if (savedInstanceState == null) intent.sharedFile()?.let(model::receive)
         setContent {
             MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-                Surface(Modifier.fillMaxSize()) { App(viewModel()) }
+                Surface(Modifier.fillMaxSize()) { App(model) }
             }
         }
     }
@@ -82,7 +101,7 @@ private fun App(model: MainViewModel) {
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            when (model.tab) {
+            if (model.received != null) Received(model) else when (model.tab) {
                 0 -> ConvertTab(model)
                 1 -> HideTab(model)
                 else -> RevealTab(model)
@@ -90,6 +109,21 @@ private fun App(model: MainViewModel) {
             Outcome(model)
         }
     }
+}
+
+/** Asks what to do with a file that another app has shared. */
+@Composable
+private fun Received(model: MainViewModel) {
+    Text(stringResource(R.string.received))
+    for ((title, index, open) in listOf<Triple<Int, Int, (Uri) -> Unit>>(
+        Triple(R.string.received_convert, 0, model::openSource),
+        Triple(R.string.received_cover, 1, model::openCover),
+        Triple(R.string.received_secret, 1, model::openSecret),
+        Triple(R.string.received_reveal, 2, model::openCarrier),
+    )) {
+        OutlinedButton({ model.useReceived(index, open) }, Modifier.fillMaxWidth(), enabled = !model.busy) { Text(stringResource(title)) }
+    }
+    TextButton(model::dropReceived) { Text(stringResource(R.string.received_drop)) }
 }
 
 @Composable
@@ -159,6 +193,9 @@ private fun HideTab(model: MainViewModel) {
         FileButton(R.string.choose_file, model.secret, model, model::openSecret)
     }
 
+    // The file can also come from another app.
+    LaunchedEffect(model.secret) { if (model.secret != null) useText = false }
+
     // Text is short, so its compression does not matter for this estimate.
     val needed = if (useText) secretText.toByteArray().size + 2 else model.secretSize
     val ready = if (useText) secretText.isNotEmpty() else model.secret != null
@@ -212,11 +249,52 @@ private fun Outcome(model: MainViewModel) {
     }
     val launcher = rememberLauncherForActivityResult(SaveDocument()) { it?.let(model::save) }
     model.result?.let { result ->
-        Button({ launcher.launch(result.name) }, enabled = !model.busy) {
-            Text(stringResource(R.string.save, "${result.name} (${model.size(result.data.size)})"))
+        Text(stringResource(R.string.file_line, result.name, model.size(result.data.size)), style = MaterialTheme.typography.titleMedium)
+        when (val preview = model.preview) {
+            is ResultPreview.Image -> Image(
+                preview.bitmap.asImageBitmap(), stringResource(R.string.preview), Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                filterQuality = FilterQuality.Low,
+            )
+            is ResultPreview.Sound -> Player(preview.player)
+            null -> Unit
         }
+        val context = LocalContext.current
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Button({ launcher.launch(result.name) }, enabled = !model.busy) { Text(stringResource(R.string.save)) }
+            OutlinedButton({ model.share(context::startActivity) }, enabled = !model.busy) { Text(stringResource(R.string.share)) }
+        }
+        if (result.exact) Text(stringResource(R.string.share_hint))
     }
 }
+
+@Composable
+private fun Player(player: SoundPlayer) {
+    var position by remember(player) { mutableIntStateOf(player.position) }
+    var dragging by remember(player) { mutableStateOf(false) }
+    LaunchedEffect(player, player.playing) {
+        while (player.playing) {
+            if (!dragging) position = player.position
+            delay(100)
+        }
+        if (!dragging) position = player.position
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        OutlinedButton({ if (player.playing) player.pause() else player.play() }) {
+            Text(stringResource(if (player.playing) R.string.pause else R.string.play))
+        }
+        val description = stringResource(R.string.position)
+        Slider(
+            position.toFloat(), { dragging = true; position = it.toInt() },
+            Modifier.weight(1f).semantics { contentDescription = description },
+            valueRange = 0f..maxOf(player.duration, 1).toFloat(),
+            onValueChangeFinished = { dragging = false; player.seek(position) },
+        )
+        Text("${time(position)} / ${time(player.duration)}")
+    }
+}
+
+private fun time(milliseconds: Int) = DateUtils.formatElapsedTime(milliseconds / 1000L)
 
 @Composable
 private fun Heading(@StringRes title: Int) = Text(stringResource(title), style = MaterialTheme.typography.titleMedium)

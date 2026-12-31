@@ -210,6 +210,29 @@ class CoreTest {
     private val flacs = listOf("PCM_S8_1", "PCM_16_2", "PCM_24_2", "PCM_16_6").map { "flac_$it" }
 
     @Test
+    fun showsPreviews() {
+        val sound = Preview.embedded(resource("flac_picture.dng"), 1024)!!
+        assertEquals(1, sound.channels)
+        assertTrue(sound.data.distinct().size > 10)
+        for (name in listOf("photo_plain.dng", "photo_jpeg.dng", "flac_picture.dng")) {
+            val small = Preview.raw(resource(name), 50)!!
+            assertTrue(name, maxOf(small.width, small.height) in 20..50)
+            assertEquals(name, small.width * small.height, small.data.size)
+            assertEquals(name, 0, small.data.minOf { it.toInt() and 0xFF })
+            assertEquals(name, 255, small.data.maxOf { it.toInt() and 0xFF })
+        }
+        val file = resource("flac_picture.dng")
+        val random = Random(5)
+        repeat(500) {
+            val bad = file.copyOf(if (it % 2 == 0) file.size else random.nextInt(file.size))
+            repeat(3) { bad[random.nextInt(minOf(bad.size, 600).coerceAtLeast(1)).coerceAtMost(bad.size - 1)] = random.nextInt().toByte() }
+            Preview.embedded(bad, 100)
+            Preview.raw(bad, 100)
+        }
+        assertEquals(null, Preview.raw(resource("pcm16.wav"), 100))
+    }
+
+    @Test
     fun aiffIsRestoredExactly() {
         for (name in aiffs) {
             val aiff = resource("$name.aiff")
