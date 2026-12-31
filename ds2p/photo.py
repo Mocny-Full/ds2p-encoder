@@ -28,14 +28,16 @@ FLAC_BLOCK_MAX = (1 << 24) - 1
 def sonify(
     photo: bytes, rate: int = DEFAULT_RATE, keep_photo: bool = True, flac: bool = False
 ) -> bytes:
-    """Convert a raw photo to a mono 16-bit WAV or FLAC, one sample per pixel.
+    """Convert a raw photo to a stereo 16-bit WAV or FLAC, one sample per pixel.
+
+    The left half of the photo is the left channel, the right half the right.
 
     The sound also carries the photo itself for `restore_photo`, unless
     `keep_photo` is false.
     """
     if not 1 <= rate <= MAX_RATE:
         raise Ds2pError(f"sample rate must be between 1 and {MAX_RATE}")
-    samples = _normalise(_sensor_pixels(photo))
+    samples = _normalise(_split(_sensor_pixels(photo)))
     extra = _pack_photo(photo) if keep_photo else None
     return (_flac if flac else _wav)(samples, rate, extra)
 
@@ -81,14 +83,15 @@ def _pack_photo(photo: bytes):
 
 
 def _sensor_pixels(photo: bytes) -> np.ndarray:
+    """Return the brightness of every pixel, shape (height, width)."""
     import rawpy  # only needed here, and slow to load
 
     try:
         with rawpy.imread(io.BytesIO(photo)) as raw:
             pixels = raw.raw_image_visible
             if pixels.ndim == 3:  # already demosaiced, e.g. phone "linear" DNGs
-                return pixels[..., :3].mean(axis=2, dtype=np.float32).ravel()
-            return pixels.astype(np.float32).ravel()
+                return pixels[..., :3].mean(axis=2, dtype=np.float32)
+            return pixels.astype(np.float32)
     except (rawpy.LibRawError, rawpy.NotSupportedError) as e:
         reason = e.args[0] if e.args else e
         if isinstance(reason, bytes):
@@ -96,11 +99,18 @@ def _sensor_pixels(photo: bytes) -> np.ndarray:
         raise Ds2pError(f"cannot read this raw photo: {reason}") from e
 
 
+def _split(pixels: np.ndarray) -> np.ndarray:
+    """Return the left and right half as channels, shape (samples, 2)."""
+    width = pixels.shape[1]
+    half = (width + 1) // 2  # both halves get the middle column of an odd width
+    return np.stack([pixels[:, :half].ravel(), pixels[:, width - half :].ravel()], axis=1)
+
+
 def _normalise(pixels: np.ndarray) -> np.ndarray:
-    """Centre on silence and scale the loudest pixel to full volume."""
+    """Centre each channel on silence and scale the loudest pixel to full volume."""
     # Pixels are never negative, which would be an inaudible constant offset
     # that wastes most of the volume range.
-    pixels = pixels - pixels.mean(dtype=np.float64).astype(np.float32)
+    pixels = pixels - pixels.mean(axis=0, dtype=np.float64).astype(np.float32)
     peak = np.abs(pixels).max()
     if peak > 0:
         pixels *= 32767 / peak
@@ -108,7 +118,8 @@ def _normalise(pixels: np.ndarray) -> np.ndarray:
 
 
 def _wav(samples: np.ndarray, rate: int, extra) -> bytes:
-    fmt = struct.pack("<HHIIHH", 1, 1, rate, rate * 2, 2, 16)
+    channels = samples.shape[1]
+    fmt = struct.pack("<HHIIHH", 1, channels, rate, rate * channels * 2, channels * 2, 16)
     parts = [(b"fmt ", fmt), (b"data", samples.tobytes())]
     if extra:
         parts.append(extra)

@@ -122,17 +122,22 @@ def samples_of(wav):
     assert wav[:4] == b"RIFF" and struct.unpack_from("<I", wav, 4)[0] == len(wav) - 8
     assert wav[36:40] == b"data"
     size = struct.unpack_from("<I", wav, 40)[0]
-    return np.frombuffer(wav[44 : 44 + size], "<i2").astype(int)
+    channels, rate, byte_rate, align = struct.unpack_from("<HIIH", wav, 22)
+    assert (channels, byte_rate, align) == (2, rate * 4, 4)
+    return np.frombuffer(wav[44 : 44 + size], "<i2").astype(int).reshape(-1, 2)
 
 
 def expected_sound(pixels):
-    centred = pixels.astype(float).ravel() - pixels.mean()
+    half = -(-pixels.shape[1] // 2)
+    halves = pixels[:, :half], pixels[:, -half:]
+    centred = np.stack([h.astype(float).ravel() - h.mean() for h in halves], axis=1)
     return centred * 32767 / np.abs(centred).max()
 
 
 @pytest.mark.parametrize("compression", [None, "jpeg"])
-def test_sonify_sensor_photo(compression):
-    pixels = np.random.default_rng(2).integers(500, 60000, (256, 384), np.uint16)
+@pytest.mark.parametrize("width", [384, 383])
+def test_sonify_sensor_photo(compression, width):
+    pixels = np.random.default_rng(2).integers(500, 60000, (256, width), np.uint16)
     wav = sonify(make_photo(pixels, compression), rate=22050)
     assert struct.unpack_from("<I", wav, 24)[0] == 22050
     assert np.abs(samples_of(wav) - expected_sound(pixels)).max() <= 1
@@ -142,6 +147,13 @@ def test_sonify_colour_photo():
     pixels = np.random.default_rng(3).integers(0, 65535, (256, 384, 3), np.uint16)
     wav = sonify(make_photo(pixels))
     assert np.abs(samples_of(wav) - expected_sound(pixels.mean(axis=2))).max() <= 1
+
+
+def test_halves_of_photo_are_left_and_right():
+    pixels = np.full((256, 384), 900, np.uint16)
+    pixels[:, 192:] += np.random.default_rng(8).integers(0, 9000, (256, 192), np.uint16)
+    left, right = samples_of(sonify(make_photo(pixels))).T
+    assert not left.any() and np.abs(right).max() == 32767
 
 
 def test_sonify_flat_photo_is_silent():

@@ -15,7 +15,7 @@ def main(argv=None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     enc = commands.add_parser("encode", help="WAV -> DNG")
     dec = commands.add_parser("decode", help="file made by ds2p -> the original WAV or DNG")
-    son = commands.add_parser("sonify", help="any DNG photo -> WAV or FLAC, one sample per pixel")
+    son = commands.add_parser("sonify", help="any DNG photo -> stereo WAV or FLAC, one sample per pixel")
     son.add_argument("--sound-only", action="store_true",
                      help="leave the photo out of the sound; it cannot be decoded")
     for sub, suffix in ((enc, ".dng"), (dec, None), (son, ".wav")):

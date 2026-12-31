@@ -55,11 +55,12 @@ cannot read a DNG that other software has converted.
 ## Turning photos into sound
 
 `ds2p sonify` reads the unprocessed sensor data of a DNG photo and plays every
-pixel as one 16-bit mono sample, row by row as stored by the sensor (rotation
-is ignored). Brightness is centred on silence and scaled to full volume. DNGs
+pixel as one 16-bit sample, row by row as stored by the sensor (rotation is
+ignored). The sound is stereo: the left half of the photo plays on the left, the
+right half on the right. Brightness is centred on silence and scaled to full volume. DNGs
 that hold colour pixels instead of sensor data use the average of the colours.
 
-A photo has many pixels: 24 megapixels last over 8 minutes at 48 kHz. A higher
+A photo has many pixels: 24 megapixels last over 4 minutes at 48 kHz. A higher
 `--rate` makes the sound shorter and higher, a lower one longer and deeper.
 
 `ds2p decode photo.wav` gives the original photo file back, byte for byte. The
