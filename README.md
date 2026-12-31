@@ -75,6 +75,41 @@ chunk that audio players skip. This means that:
   as the GPS position. Use `sonify --sound-only` to leave the photo out.
 - Editing the WAV or converting it (even to FLAC) usually removes the photo.
 
+## Hiding files (steganography)
+
+Any file or text can be hidden inside a sound or picture that still looks or
+sounds the same: sound in sound, picture in picture, sound in picture, and so on.
+
+```sh
+ds2p space cover.dng                     # how much fits in 1, 2 and 3-bit mode
+ds2p space cover.dng secret.wav          # ... and whether this file fits
+ds2p hide cover.dng secret.wav           # writes cover-hidden.dng
+ds2p hide song.wav --text "hello"        # writes song-hidden.wav
+ds2p reveal cover-hidden.dng             # writes secret.wav
+ds2p reveal song-hidden.wav              # prints the text
+```
+
+| Cover | Output |
+|---|---|
+| WAV, FLAC | same type |
+| DNG made by `ds2p encode` | same type, and it still decodes to a (changed) WAV |
+| camera DNG: 16-bit uncompressed or lossless JPEG | same type |
+| PNG, JPEG, other pictures | PNG with 8 bits per colour, without EXIF data |
+
+- `--bits 1`, `2` or `3` sets how many of the lowest bits of each sample are
+  replaced. More bits give more space but are easier to notice, above all in
+  8-bit pictures and quiet 16-bit sounds. By default the fewest that fit are used.
+- Secrets are compressed first if that helps, and come back byte for byte.
+- **Any later change destroys the secret**: saving as JPEG or MP3, resizing,
+  editing, or sending through apps that re-compress pictures.
+- **Hidden is not encrypted.** Anyone with `ds2p` can reveal it, and analysis can
+  detect it. Encrypt sensitive files before hiding them.
+- `reveal` finds what `hide` put in the samples. The photo that `sonify` stores in
+  its sounds is separate; `decode` returns it as before.
+
+From Python: `ds2p.space(cover)`, `ds2p.hide(cover, secret, name, bits)` and
+`ds2p.reveal(file)`.
+
 ## Tests
 
 ```sh

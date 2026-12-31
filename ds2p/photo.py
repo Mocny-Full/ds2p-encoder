@@ -13,6 +13,7 @@ from typing import Optional
 
 import numpy as np
 
+from . import flac as flac_format
 from . import wav
 from .errors import ChecksumError, Ds2pError
 
@@ -21,8 +22,6 @@ MAX_RATE = 768000
 # Both start with the SHA-256 of the photo file, followed by the file itself.
 PHOTO_CHUNK = b"ds2p"  # as is
 PACKED_CHUNK = b"ds2z"  # compressed with zlib
-FLAC_APPLICATION = 2
-FLAC_BLOCK_MAX = (1 << 24) - 1
 
 
 def sonify(
@@ -50,9 +49,9 @@ def sonify(
 
 def restore_photo(sound: bytes, verify: bool = True) -> bytes:
     """Return the original photo file from a WAV or FLAC made by `sonify`."""
-    if is_flac(sound):
-        blocks, _ = _flac_blocks(sound)
-        apps = [body for kind, body in blocks if kind == FLAC_APPLICATION]
+    if flac_format.is_flac(sound):
+        blocks, _ = flac_format.split(sound)
+        apps = [body for kind, body in blocks if kind == flac_format.APPLICATION]
         found = {name: b"".join(b[4:] for b in apps if b[:4] == name)
                  for name in (PHOTO_CHUNK, PACKED_CHUNK)}
     else:
@@ -73,10 +72,6 @@ def restore_photo(sound: bytes, verify: bool = True) -> bytes:
     if verify and hashlib.sha256(photo).digest() != content[:32]:
         raise ChecksumError("the photo stored in this sound is damaged")
     return photo
-
-
-def is_flac(buf: bytes) -> bool:
-    return buf[:4] == b"fLaC"
 
 
 def _pack_photo(photo: bytes):
@@ -141,35 +136,12 @@ def _wav(samples: np.ndarray, rate: int, extra) -> bytes:
 
 
 def _flac(samples: np.ndarray, rate: int, extra) -> bytes:
-    import soundfile
-
-    out = io.BytesIO()
-    try:
-        soundfile.write(out, samples, rate, format="FLAC", subtype="PCM_16")
-    except (soundfile.LibsndfileError, ValueError) as e:
-        raise Ds2pError(f"cannot write FLAC at {rate} Hz: {e}") from e
-    blocks, audio = _flac_blocks(out.getvalue())
-    if extra:
-        name, content = extra
-        step = FLAC_BLOCK_MAX - len(name)
-        blocks += [(FLAC_APPLICATION, name + content[i : i + step])
-                   for i in range(0, len(content), step)]
-    parts = [b"fLaC"]
-    for number, (kind, body) in enumerate(blocks, 1):
-        last = 0x80 if number == len(blocks) else 0
-        parts += [bytes([last | kind]), len(body).to_bytes(3, "big"), body]
-    return b"".join([*parts, audio])
-
-
-def _flac_blocks(buf: bytes):
-    """Split a FLAC file into its metadata blocks [(type, content)] and audio."""
-    blocks = []
-    pos, last = 4, False
-    while not last:
-        if pos + 4 > len(buf):
-            raise Ds2pError("FLAC file is damaged or incomplete")
-        last, kind = buf[pos] >= 0x80, buf[pos] & 0x7F
-        end = pos + 4 + int.from_bytes(buf[pos + 1 : pos + 4], "big")
-        blocks.append((kind, buf[pos + 4 : end]))
-        pos = end
-    return blocks, buf[pos:]
+    sound = flac_format.write(samples, rate, 16)
+    if not extra:
+        return sound
+    name, content = extra
+    step = flac_format.BLOCK_MAX - len(name)
+    blocks, audio = flac_format.split(sound)
+    blocks += [(flac_format.APPLICATION, name + content[i : i + step])
+               for i in range(0, len(content), step)]
+    return flac_format.join(blocks, audio)

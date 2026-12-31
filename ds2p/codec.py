@@ -58,10 +58,11 @@ def _from_words(words: np.ndarray, kind: str, width: int, version: int) -> bytes
     return raw.tobytes()
 
 
-def encode(wav_bytes: bytes, width: Optional[int] = None) -> bytes:
+def encode(wav_bytes: bytes, width: Optional[int] = None, preview: bool = True) -> bytes:
     """Convert a WAV file to a DNG file.
 
     `width` is the picture width in pixels, rounded up to a multiple of 16.
+    Without `preview`, the file is slightly smaller but file browsers show nothing.
     """
     info = wav.parse(wav_bytes)
     words = _to_words(
@@ -101,7 +102,10 @@ def encode(wav_bytes: bytes, width: Optional[int] = None) -> bytes:
         "sha256": hashlib.sha256(wav_bytes).hexdigest(),
     }).encode()
     private = MAGIC + struct.pack("<I", len(meta)) + meta + prefix + suffix
-    return dng.write(pixels.reshape(planes * rows, width), private, tile, white)
+    preview_side = dng.PREVIEW_SIDE if preview else 1
+    return dng.write(
+        pixels.reshape(planes * rows, width), private, tile, white, preview_side
+    )
 
 
 def decode(dng_bytes: bytes, verify: bool = True) -> bytes:

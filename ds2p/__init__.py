@@ -3,5 +3,7 @@
 from .codec import ChecksumError, decode, encode
 from .errors import Ds2pError
 from .photo import restore_photo, sonify
+from .steg import hide, reveal, space
 
-__all__ = ["encode", "decode", "sonify", "restore_photo", "Ds2pError", "ChecksumError"]
+__all__ = ["encode", "decode", "sonify", "restore_photo", "hide", "reveal", "space",
+           "Ds2pError", "ChecksumError"]
