@@ -1,0 +1,208 @@
+package ds2p.core
+
+import java.io.File
+import kotlin.math.abs
+import kotlin.random.Random
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CoreTest {
+    private val sounds = listOf("pcm8", "pcm16", "pcm24", "pcm32", "float32", "float64")
+    private val photos = listOf("photo_plain", "photo_jpeg", "photo_odd", "photo_colour")
+    private val steg = Steganography()
+
+    private fun resource(name: String) = javaClass.getResourceAsStream("/$name")!!.readBytes()
+
+    /** Files for check_interop.py. */
+    private fun save(name: String, data: ByteArray) = File("build/interop").run {
+        mkdirs()
+        resolve(name).writeBytes(data)
+    }
+
+    private fun noise(size: Int, seed: Int = 1) = Random(seed).nextBytes(size)
+
+    @Test
+    fun readsPicturesFromPython() {
+        for (name in sounds + listOf("v1_8bit", "v1_24bit")) {
+            assertArrayEquals(name, resource("$name.wav"), SoundPicture.decode(resource("$name.dng")))
+        }
+    }
+
+    @Test
+    fun soundsSurviveRoundtrip() {
+        for (name in sounds) {
+            val wav = resource("$name.wav")
+            val dng = SoundPicture.encode(wav)
+            save("encode-$name.dng", dng)
+            assertArrayEquals(name, wav, SoundPicture.decode(dng))
+            assertArrayEquals(name, wav, SoundPicture.decode(SoundPicture.encode(wav, 1001, preview = false)))
+        }
+    }
+
+    @Test
+    fun awkwardLengthsSurviveRoundtrip() {
+        for (frames in listOf(0, 1, 63, 4096, 70_001, 300_000)) for (channels in listOf(1, 2, 3)) {
+            val samples = ByteArray(frames * channels * 2) { ((it / 7) % 50).toByte() }
+            val wav = Wav.build16(samples, channels, 44100, null)
+            assertArrayEquals("$frames x $channels", wav, SoundPicture.decode(SoundPicture.encode(wav)))
+        }
+    }
+
+    @Test
+    fun changedPictureIsReported() {
+        val dng = SoundPicture.encode(resource("pcm32.wav")) // noise: not compressed
+        dng[dng.size - 9000] = (dng[dng.size - 9000] + 1).toByte()
+        assertThrows(ChecksumException::class.java) { SoundPicture.decode(dng) }
+        SoundPicture.decode(dng, verify = false)
+        assertThrows(NoSoundException::class.java) { SoundPicture.decode(resource("photo_jpeg.dng")) }
+    }
+
+    @Test
+    fun damagedFilesNeverCrash() {
+        val random = Random(3)
+        for (name in listOf("pcm16.dng", "photo_jpeg.dng", "photo_plain.dng", "hidden2.png", "pcm16.wav", "photo_plain.full.flac")) {
+            val file = resource(name)
+            repeat(300) {
+                val bad = if (it % 3 == 0) file.copyOf(random.nextInt(file.size)) else file.copyOf()
+                // Mostly hit the structure at the start, where damage is most harmful.
+                if (bad.isNotEmpty()) repeat(3) {
+                    bad[random.nextInt(minOf(bad.size, if (random.nextBoolean()) 1500 else bad.size))] = random.nextInt().toByte()
+                }
+                FileKind.of(bad)
+                for (action in listOf<() -> Any>(
+                    { SoundPicture.decode(bad) }, { SoundPicture.encode(bad) }, { PhotoSound.sonify(bad) },
+                    { PhotoSound.restore(bad) }, { steg.reveal(bad) }, { steg.hide(bad, byteArrayOf(1)) },
+                )) {
+                    try {
+                        action()
+                    } catch (_: Ds2pException) {
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun photosSoundLikeInPython() {
+        for (name in photos) for (mono in listOf(false, true)) {
+            val expected = resource("$name.${if (mono) "mono" else "stereo"}.wav")
+            val actual = PhotoSound.sonify(resource("$name.dng"), if (mono) 22050 else 48000, keepPhoto = false, mono = mono)
+            assertArrayEquals(name, expected.copyOf(44), actual.copyOf(44))
+            assertEquals(name, expected.size, actual.size)
+            for (i in 44 until expected.size step 2) {
+                val difference = expected.u16(i).toShort() - actual.u16(i).toShort()
+                assertTrue("$name $i $difference", abs(difference) <= 1) // rounding
+            }
+        }
+    }
+
+    @Test
+    fun photosAreRestored() {
+        for (name in photos) {
+            val photo = resource("$name.dng")
+            val wav = PhotoSound.sonify(photo)
+            save("sonify-$name.wav", wav)
+            assertArrayEquals(name, photo, PhotoSound.restore(wav))
+        }
+        assertArrayEquals(resource("photo_jpeg.dng"), PhotoSound.restore(resource("photo_jpeg.full.wav")))
+        assertArrayEquals(resource("photo_plain.dng"), PhotoSound.restore(resource("photo_plain.full.flac")))
+        assertThrows(Ds2pException::class.java) { PhotoSound.restore(resource("pcm16.wav")) }
+    }
+
+    @Test
+    fun revealsSecretsFromPython() {
+        val text = steg.reveal(resource("hidden1.png"))
+        assertEquals("text ó", String(text.data))
+        assertEquals("", text.name)
+        for (name in listOf("hidden2.png", "hidden3.dng", "hidden_password.wav")) {
+            val secret = steg.reveal(resource(name), "za\u017c\u00f3\u0142\u0107")
+            assertArrayEquals(name, resource("secret.wav"), secret.data)
+            assertEquals("secret.wav", secret.name)
+        }
+        val decomposed = java.text.Normalizer.normalize("za\u017c\u00f3\u0142\u0107", java.text.Normalizer.Form.NFD)
+        steg.reveal(resource("hidden_password.wav"), decomposed)
+        for (wrong in listOf(null, "x")) {
+            assertThrows(PasswordException::class.java) { steg.reveal(resource("hidden_password.wav"), wrong) }
+        }
+    }
+
+    @Test
+    fun hidesInEveryCover() {
+        val secret = resource("secret.wav")
+        val covers = photos.map { "$it.dng" } + listOf("hidden1.png", "hidden2.png", "hidden_password.wav", "pcm16.dng", "pcm32.wav")
+        for (name in covers) {
+            val cover = resource(name)
+            val fits = steg.space(cover)[3]!! >= steg.neededSpace(secret, "secret.wav", encrypted = false)
+            if (fits) {
+                val hidden = steg.hide(cover, secret, "secret.wav")
+                save("hide-$name", hidden.data)
+                assertArrayEquals(name, secret, steg.reveal(hidden.data).data)
+            }
+            for (bits in 1..3) { // fill the cover to the last byte
+                val room = steg.space(cover)[bits]!!
+                val filler = noise(room - 3)
+                val full = steg.hide(cover, filler, "x", bits)
+                assertEquals(room, full.used)
+                assertArrayEquals(name, filler, steg.reveal(full.data).data)
+                assertThrows(Ds2pException::class.java) { steg.hide(cover, filler + 1, "x", bits) }
+            }
+        }
+        // These two must be big enough for the check with Python.
+        for (bits in 1..3) {
+            save("hide-tone$bits.wav", steg.hide(Wav.build16(noise(80_000), 2, 44100, null), secret, "secret.wav", bits, "zażółć").data)
+        }
+    }
+
+    @Test
+    fun coversChangeOnlyInTheLowestBits() {
+        val before = Png.read(resource("hidden1.png"))!!
+        val after = Png.read(steg.hide(resource("hidden1.png"), noise(2000), "x", 2).data)!!
+        val changes = before.data.indices.map { abs(before.data.u8(it) - after.data.u8(it)) to it % 4 }
+        assertTrue(changes.all { (change, channel) -> change <= 3 && (channel != 3 || change == 0) })
+    }
+
+    @Test
+    fun otherPicturesUseThePlatformDecoder() {
+        val picture = Picture(200, 100, 3, noise(60_000))
+        val hidden = Steganography { picture }.hide(byteArrayOf(1, 2, 3), "hi".toByteArray())
+        assertEquals(".png", hidden.suffix)
+        assertEquals("hi", String(steg.reveal(hidden.data).data))
+        assertThrows(Ds2pException::class.java) { steg.hide(byteArrayOf(1, 2, 3), byteArrayOf(1)) }
+    }
+
+    @Test
+    fun hiddenNamesAreMadeSafe() {
+        fun safe(name: String) = Steganography.Secret(ByteArray(0), name).safeName
+        assertEquals("evil.txt", safe("../../evil.txt"))
+        assertEquals("evil.txt", safe("C:\\x\\evil.txt"))
+        assertNull(safe(".."))
+        assertNull(safe("a/"))
+    }
+
+    @Test
+    fun fileKindsAreRecognised() {
+        val kinds = mapOf(
+            "pcm16.wav" to FileKind.SOUND, "pcm16.dng" to FileKind.SOUND_PICTURE, "photo_jpeg.dng" to FileKind.PHOTO,
+            "photo_jpeg.full.wav" to FileKind.SOUND_WITH_PHOTO, "photo_plain.full.flac" to FileKind.SOUND_WITH_PHOTO,
+            "hidden1.png" to FileKind.OTHER,
+        )
+        for ((name, kind) in kinds) assertEquals(name, kind, FileKind.of(resource(name)))
+        assertEquals(FileKind.OTHER, FileKind.of(ByteArray(0)))
+    }
+
+    @Test
+    fun losslessJpegHandlesExtremes() {
+        val random = Random(5)
+        for (components in 1..4) for (bits in listOf(2, 12, 14, 16)) {
+            val data = ShortArray(32 * 16 * components) {
+                when (random.nextInt(4)) { 0 -> 0; 1 -> (1 shl bits) - 1; else -> random.nextInt(1 shl bits) }.toShort()
+            }
+            val jpeg = LosslessJpeg.encode(data, 0, 32, 16, components, bits)
+            assertArrayEquals(data, LosslessJpeg.decode(jpeg, 0, jpeg.size).data)
+        }
+    }
+}

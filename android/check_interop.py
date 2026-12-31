@@ -1,0 +1,55 @@
+"""Check with the Python version what the Kotlin tests wrote to core/build/interop.
+
+Run from the repository root after `gradle -p android -PcoreOnly :core:test`.
+"""
+
+import io
+import sys
+from pathlib import Path
+
+import numpy as np
+import rawpy
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import ds2p  # noqa: E402
+from ds2p import dng  # noqa: E402
+
+RESOURCES = ROOT / "android/core/src/test/resources"
+MADE = ROOT / "android/core/build/interop"
+
+
+def original(name):
+    return (RESOURCES / name).read_bytes()
+
+
+def made(name):
+    return (MADE / name).read_bytes()
+
+
+def raw_pixels(data):
+    with rawpy.imread(io.BytesIO(data)) as raw:
+        return raw.raw_image_visible.astype(int)
+
+
+checked = 0
+for path in sorted(MADE.glob("*")):
+    kind, _, name = path.name.partition("-")
+    data = path.read_bytes()
+    if kind == "encode":
+        assert ds2p.decode(data) == original(Path(name).with_suffix(".wav")), path
+        assert np.array_equal(raw_pixels(data), dng.read(data)[0]), path
+    elif kind == "sonify":
+        assert ds2p.restore_photo(data) == original(Path(name).with_suffix(".dng")), path
+    elif kind == "hide":
+        secret = ds2p.reveal(data, "zażółć")
+        assert secret == (original("secret.wav"), "secret.wav"), path
+        if name.startswith("photo"):
+            change = np.abs(raw_pixels(data) - raw_pixels(original(name))).max()
+            assert 0 < change <= 7, path
+    else:
+        raise SystemExit(f"unexpected file {path}")
+    checked += 1
+assert checked >= 20, "run the Kotlin tests first"
+print(f"{checked} files from the Kotlin version are fine")
