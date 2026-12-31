@@ -113,6 +113,10 @@ def _add_steganography(commands):
     hide.add_argument("--bits", type=int, choices=steg.MODES,
                       help="lowest bits to use per sample: more space, but easier to "
                            "notice (default: as few as possible)")
+    hide.add_argument("--layer", nargs=2, action="append", metavar=("BITS", "FILE"), default=[],
+                      help="hide this file on single bits, e.g. 1 or 2,3; repeat for several files")
+    hide.add_argument("--layer-text", nargs=2, action="append", metavar=("BITS", "TEXT"), default=[],
+                      help="the same for a text")
     _add_password(hide, "encrypt the secret; asks for a password")
     hide.add_argument("-o", "--output", type=Path, help="default: <cover>-hidden.<type>")
     hide.add_argument("-f", "--force", action="store_true",
@@ -123,6 +127,8 @@ def _add_steganography(commands):
     reveal.add_argument("input", type=Path)
     reveal.add_argument("output", type=Path, nargs="?",
                         help="default: original name of the hidden file; text is printed")
+    reveal.add_argument("--layer", metavar="BITS",
+                        help="only what is hidden on these bits, e.g. 1 or 2,3 (default: everything)")
     _add_password(reveal, "ask for the password first (otherwise only if needed)")
     reveal.add_argument("-f", "--force", action="store_true",
                         help="overwrite an existing output file")
@@ -173,7 +179,8 @@ def _size(count):
 
 
 def _space(args):
-    room = steg.space(args.cover.read_bytes())
+    cover = args.cover.read_bytes()
+    room = steg.space(cover)
     needed = None
     if args.secret:
         needed = len(steg.pack(args.secret.read_bytes(), args.secret.name)[1])
@@ -185,53 +192,103 @@ def _space(args):
         if needed is not None:
             line += "  -> fits" if needed <= size else "  -> too small"
         print(line)
+    print(f"Every single bit offers {_size(room[1])} for a secret of its own (see hide --layer).")
+    _list(steg.find(cover))
     return 0
 
 
+def _list(layers):
+    for layer in layers:
+        print(f"Hidden on {steg.describe(layer.bits)}: {_size(layer.size)}"
+              + (", encrypted" if layer.encrypted else ""))
+
+
+def _bits(text):
+    try:
+        return tuple(int(bit) for bit in text.split(","))
+    except ValueError as e:
+        raise Ds2pError(f"'{text}' does not name bits; use e.g. 1 or 2,3") from e
+
+
 def _hide(args):
-    if (args.text is None) == (args.secret is None):
-        raise Ds2pError("give either a file to hide or --text")
+    items = [(Path(file).read_bytes(), Path(file).name, _bits(bits)) for bits, file in args.layer]
+    items += [(text.encode(), "", _bits(bits)) for bits, text in args.layer_text]
+    if (args.text is not None) + (args.secret is not None) != (0 if items else 1):
+        raise Ds2pError("give either a file to hide, --text, or one or more --layer and --layer-text")
+    if items and args.bits:
+        raise Ds2pError("--bits has no meaning with --layer")
     if args.text is not None:
-        secret, name = args.text.encode(), ""
-    else:
-        secret, name = args.secret.read_bytes(), args.secret.name
+        items = [(args.text.encode(), "", args.bits)]
+    elif args.secret is not None:
+        items = [(args.secret.read_bytes(), args.secret.name, args.bits)]
     cover = args.cover.read_bytes()
-    result = steg.hide(cover, secret, name, args.bits, _password(args, confirm=True))
+    password = _password(args, confirm=True)
+    results = steg.hide_all(cover, [steg.Item(*item, password) for item in items])
+    result = results[0]
     output = args.output or args.cover.with_name(f"{args.cover.stem}-hidden{result.suffix}")
     suffix = output.suffix.lower()
     if {".aif": ".aiff", ".aifc": ".aiff"}.get(suffix, suffix) != result.suffix:
         raise Ds2pError(f"the output for this cover must be a {result.suffix} file")
     _write(output, result.data, args.force)
-    print(f"{output}: {_size(result.used)} hidden in {result.bits}-bit mode, "
-          f"{result.used / result.space:.1%} of {_size(result.space)}"
-          + (", encrypted" if args.password or args.password_file else ""))
+    for result in results:
+        print(f"{output}: {_size(result.used)} hidden on {steg.describe(result.planes)}, "
+              f"{result.used / result.space:.1%} of {_size(result.space)}"
+              + (", encrypted" if password else ""))
     return 0
 
 
 def _reveal(args):
     source = args.input.read_bytes()
+    layers = steg.find(source)
+    if args.layer:
+        wanted = [tuple(sorted(set(_bits(args.layer))))]
+    else:
+        wanted = [layer.bits for layer in layers] or [None]  # None explains that there is nothing
+    if len(wanted) > 1 and args.output:
+        _list(layers)
+        raise Ds2pError("this file holds several secrets; choose one for this output with --layer")
     password = _password(args)
-    try:
-        secret = steg.reveal(source, password)
-    except PasswordError:
-        if password is not None or not sys.stdin.isatty():
-            raise
-        secret = steg.reveal(source, _ask("Password: "))
+    failed = False
+    for bits in wanted:
+        where = f"{steg.describe(bits)}: " if len(wanted) > 1 else ""
+        try:
+            try:
+                secret = steg.reveal(source, password, bits)
+            except PasswordError:
+                # Several secrets can have different passwords.
+                if (password is not None and len(wanted) == 1) or not sys.stdin.isatty():
+                    raise
+                secret = steg.reveal(source, _ask(f"Password for {where or 'this file: '}"), bits)
+            _show(args, secret, where)
+        except FileExistsError as e:
+            if len(wanted) == 1:
+                raise
+            print(f"ds2p: {where}{e.filename} already exists (use --force to overwrite)", file=sys.stderr)
+            failed = True
+        except Ds2pError as e:
+            if len(wanted) == 1:
+                raise
+            print(f"ds2p: {where}{e}", file=sys.stderr)  # the others may still work
+            failed = True
+    return int(failed)
+
+
+def _show(args, secret, where):
+    """Print a revealed text or save a revealed file."""
     output = args.output
     if output is None:
         if not secret.name:
             text = secret.data.decode(errors="replace")
             # Hidden text may come from anyone: keep it from controlling the terminal.
-            print("".join(c if c.isprintable() or c in "\n\t" else "\ufffd" for c in text))
-            return 0
+            print(where + "".join(c if c.isprintable() or c in "\n\t" else "\ufffd" for c in text))
+            return
         # The same goes for the name, which must not lead to another folder.
         name = secret.name.replace("\\", "/").rsplit("/", 1)[-1]
         if name in ("", ".", "..") or not name.isprintable() or ":" in name:
             raise Ds2pError("the hidden file has an unsafe name; give an output name")
         output = args.input.with_name(name)
     _write(output, secret.data, args.force)
-    print(f"{args.input} -> {output} ({len(secret.data):,} bytes)")
-    return 0
+    print(f"{where}{args.input} -> {output} ({len(secret.data):,} bytes)")
 
 
 def _write(path, data, force):

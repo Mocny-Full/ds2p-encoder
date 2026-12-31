@@ -28,9 +28,7 @@ object DirectSound {
         val picture = PhotoSound.readPicture(file, decoder)
         val size = Size(picture.width, picture.height, picture.channels, mono)
         val channels = if (mono) 1 else 2
-        if (size.count > Int.MAX_VALUE - 1024) throw Ds2pException("the picture is too large")
-        val samples = ByteArray(ceilDiv(size.count.toInt(), channels) * channels) { SILENCE.toByte() }
-        order(size) { sample, value -> samples[sample] = picture.data[value] }
+        val samples = samples(picture, size)
         val comment = "ds2p-picture 1 ${size.width}x${size.height}x${size.colours} ${if (mono) "mono" else "stereo"}"
 
         if (flac) {
@@ -53,7 +51,30 @@ object DirectSound {
     fun isDirect(sound: ByteArray) = size(sound) != null
 
     /** Rebuilds the picture from a sound made by [fromPicture], edited or not, as PNG. */
-    fun toPicture(sound: ByteArray): ByteArray {
+    fun toPicture(sound: ByteArray): ByteArray = Png.write(rebuild(sound))
+
+    /** The lowest bytes of a picture as in its sound, or of such a sound as in its picture. */
+    internal fun otherOrders(file: ByteArray, decoder: PictureDecoder?): Sequence<ByteArray> = sequence {
+        if (isDirect(file)) {
+            val picture = rebuild(file)
+            val step = picture.channels
+            val used = if (picture.hasAlpha) step - 1 else step
+            yield(if (used == step) picture.data else ByteArray(picture.data.size / step * used) { picture.data[it / used * step + it % used] })
+        } else if (Png.isPng(file)) {
+            val picture = PhotoSound.readPicture(file, decoder)
+            for (mono in listOf(false, true)) yield(samples(picture, Size(picture.width, picture.height, picture.channels, mono)))
+        }
+    }
+
+    private fun samples(picture: Picture, size: Size): ByteArray {
+        val channels = if (size.mono) 1 else 2
+        if (size.count > Int.MAX_VALUE - 1024) throw Ds2pException("the picture is too large")
+        val samples = ByteArray(ceilDiv(size.count.toInt(), channels) * channels) { SILENCE.toByte() }
+        order(size) { sample, value -> samples[sample] = picture.data[value] }
+        return samples
+    }
+
+    private fun rebuild(sound: ByteArray): Picture {
         val size = size(sound) ?: throw Ds2pException("this sound was not made directly from a picture")
         val wav = Sounds.toWav(sound, null)
         val info = Wav.parse(wav)
@@ -67,7 +88,7 @@ object DirectSound {
         val data = ByteArray(size.count.toInt()) { SILENCE.toByte() }
         val read = reader(wav, info)
         order(size) { sample, value -> if (sample < available) data[value] = read(sample).toByte() }
-        return Png.write(Picture(size.width, size.height, size.colours, data))
+        return Picture(size.width, size.height, size.colours, data)
     }
 
     private fun size(sound: ByteArray): Size? {

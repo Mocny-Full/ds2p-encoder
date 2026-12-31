@@ -64,6 +64,9 @@ save("secret.wav", tone)
 save("hidden1.png", ds2p.hide(png, b"text \xc3\xb3", bits=1).data)
 save("hidden2.png", ds2p.hide(covers.picture(size=(150, 100)), tone, "secret.wav", 2).data)
 save("hidden3.dng", ds2p.hide(photos["photo_jpeg"], tone, "secret.wav", 3).data)
+save("hidden_layers.png", ds2p.hide_all(covers.picture(size=(150, 100)), [
+    ds2p.Item(b"first", bits=(2,)), ds2p.Item(tone, "secret.wav", (1, 3)),
+])[0].data)
 save("hidden_password.wav",
      ds2p.hide(sounds.make_wav(sounds.tone(9000)), tone, "secret.wav", password="zażółć").data)
 

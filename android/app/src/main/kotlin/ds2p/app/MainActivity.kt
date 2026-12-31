@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -181,7 +182,8 @@ private fun ConvertTab(model: MainViewModel) {
 private fun HideTab(model: MainViewModel) {
     var useText by rememberSaveable { mutableStateOf(true) }
     var secretText by remember { mutableStateOf("") }
-    var chosenBits by rememberSaveable { mutableStateOf<Int?>(null) }
+    // Empty means as few as possible.
+    var chosenBits by remember(model.cover) { mutableStateOf(emptySet<Int>()) }
     // Not saveable: a password must not be written to disk.
     var password by remember { mutableStateOf("") }
     var repeated by remember { mutableStateOf("") }
@@ -211,15 +213,21 @@ private fun HideTab(model: MainViewModel) {
     val needed = if (useText) secretText.toByteArray().size + 2 else model.secretSize
     val ready = if (useText) secretText.isNotEmpty() else model.secret != null
     val total = needed?.let { if (password.isEmpty()) it else it + PASSWORD_BYTES }
-    val fitting = model.space.keys.filter { total == null || model.space.getValue(it) >= total }
-    val bits = chosenBits?.takeIf { it in fitting } ?: fitting.minOrNull()
+    val free = model.freeBits.sorted()
+    val room = { count: Int -> model.space[count] ?: 0 }
+    val bits = (chosenBits intersect free.toSet()).ifEmpty {
+        free.take(free.indices.map { it + 1 }.firstOrNull { total == null || room(it) >= total } ?: free.size).toSet()
+    }
+    val fits = bits.isNotEmpty() && total != null && total <= room(bits.size)
     if (model.cover != null) {
         Heading(R.string.space)
-        for ((mode, size) in model.space) {
-            Choice(stringResource(R.string.space_mode, mode, model.size(size)), bits == mode, mode in fitting) { chosenBits = mode }
+        for (bit in 1..3) {
+            val label = stringResource(if (bit in free) R.string.bit else R.string.bit_used, bit)
+            CheckRow(label, bit in bits, bit in free) { chosenBits = if (it) bits + bit else bits - bit }
         }
+        if (bits.isNotEmpty()) Text(stringResource(R.string.space_chosen, model.size(room(bits.size))))
         if (ready && total != null) Text(stringResource(R.string.space_needed, model.size(total)))
-        Text(stringResource(if (fitting.isEmpty()) R.string.too_small else R.string.mode_hint))
+        Text(stringResource(if (free.isEmpty()) R.string.no_free_bits else if (ready && !fits) R.string.too_small else R.string.mode_hint))
     }
 
     PasswordField(R.string.password_optional, password) { password = it }
@@ -228,21 +236,50 @@ private fun HideTab(model: MainViewModel) {
         val same = password == repeated
         Text(stringResource(if (same || repeated.isEmpty()) R.string.password_warning else R.string.password_different))
     }
+    val complete = !model.busy && model.cover != null && ready && fits && (password.isEmpty() || password == repeated)
+    OutlinedButton(
+        {
+            model.enqueue(secretText.takeIf { useText }, bits, password, total ?: 0)
+            secretText = ""
+            password = ""
+            repeated = ""
+            chosenBits = emptySet()
+        },
+        enabled = complete && free.size > bits.size,
+    ) { Text(stringResource(R.string.add_secret)) }
+    if (model.queue.isNotEmpty()) {
+        Heading(R.string.queue)
+        for (queued in model.queue) {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                val name = queued.item.name.ifEmpty { stringResource(R.string.secret_text) }
+                val line = stringResource(R.string.queued, name, queued.bits.sorted().joinToString(), model.size(queued.size))
+                Text(line, Modifier.weight(1f))
+                OutlinedButton({ model.drop(queued) }, enabled = !model.busy) { Text(stringResource(R.string.remove)) }
+            }
+        }
+    }
     Button(
-        { model.hide(secretText.takeIf { useText }, bits, password) },
-        enabled = !model.busy && model.cover != null && ready && bits != null && (password.isEmpty() || password == repeated),
+        { model.hide(if (ready) secretText.takeIf { useText } else "", bits, password) },
+        enabled = complete || (!model.busy && !ready && model.queue.isNotEmpty()),
     ) { Text(stringResource(R.string.hide)) }
 }
 
 @Composable
 private fun RevealTab(model: MainViewModel) {
-    var password by remember(model.carrier) { mutableStateOf("") }
+    var password by remember(model.carrier, model.layer) { mutableStateOf("") }
     Text(stringResource(R.string.reveal_intro))
     FileButton(R.string.choose_file, model.carrier, model, model::openCarrier)
+    if (model.layers.size > 1) {
+        Heading(R.string.choose_layer)
+        for (layer in model.layers) {
+            val line = if (layer.encrypted) R.string.layer_encrypted else R.string.layer
+            Choice(stringResource(line, layer.bits.joinToString(), model.size(layer.size)), layer == model.layer) { model.choose(layer) }
+        }
+    }
     if (model.passwordNeeded) PasswordField(R.string.password, password) { password = it }
     Button(
         { model.reveal(password) },
-        enabled = !model.busy && model.carrier != null && (!model.passwordNeeded || password.isNotEmpty()),
+        enabled = !model.busy && model.layer != null && (!model.passwordNeeded || password.isNotEmpty()),
     ) { Text(stringResource(R.string.reveal)) }
 }
 
@@ -316,6 +353,17 @@ private fun FileButton(@StringRes title: Int, file: PickedFile?, model: MainView
     // Many apps do not know the type of DNG files, so offer all files.
     OutlinedButton({ launcher.launch(arrayOf("*/*")) }, enabled = !model.busy) { Text(stringResource(title)) }
     if (file != null) Text(stringResource(R.string.file_line, file.name, model.size(file.data.size)))
+}
+
+@Composable
+private fun CheckRow(title: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, enabled, Role.Checkbox, onValueChange = onChange).padding(vertical = 8.dp),
+        Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+    ) {
+        Checkbox(checked, null, enabled = enabled)
+        Text(title)
+    }
 }
 
 @Composable

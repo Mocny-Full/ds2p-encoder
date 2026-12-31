@@ -126,6 +126,11 @@ ds2p hide cover.dng secret.wav           # writes cover-hidden.dng
 ds2p hide song.wav --text "hello"        # writes song-hidden.wav
 ds2p reveal cover-hidden.dng             # writes secret.wav
 ds2p reveal song-hidden.wav              # prints the text
+
+# several secrets in one file, each on its own bits
+ds2p hide cover.png --layer 1 a.txt --layer 2,3 song.wav
+ds2p reveal cover-hidden.png             # everything
+ds2p reveal cover-hidden.png --layer 2,3 # only the song
 ```
 
 | Cover | Output |
@@ -139,6 +144,14 @@ ds2p reveal song-hidden.wav              # prints the text
 - `--bits 1`, `2` or `3` sets how many of the lowest bits of each sample are
   replaced. More bits give more space but are easier to notice, above all in
   8-bit pictures and quiet 16-bit sounds. By default the fewest that fit are used.
+- `--layer BITS FILE` and `--layer-text BITS TEXT` hide up to three secrets at once on the
+  first, second and third lowest bit, or any combination such as `1,3`. Every single bit
+  offers as much space as `--bits 1`.
+- A file that holds something already can take more on its free bits: run `hide` again.
+  Bits in use are never overwritten. To give every secret its own password, hide them one
+  after another. `ds2p space` lists what is hidden on which bits.
+- Bit 3 alone changes samples by 4 and is easier to notice than bits 1 and 2 together.
+- Secrets that do not start at bit 1 without gaps need this version or a newer one.
 - Secrets are compressed first if that helps, and come back byte for byte.
 - **Any later change destroys the secret**: saving as JPEG or MP3, resizing,
   editing, or sending through apps that re-compress pictures.
@@ -152,7 +165,8 @@ ds2p reveal song-hidden.wav              # prints the text
   its sounds is separate; `decode` returns it as before.
 
 From Python: `ds2p.space(cover)`, `ds2p.hide(cover, secret, name, bits, password)`
-and `ds2p.reveal(file, password)`.
+and `ds2p.reveal(file, password)`; for several secrets `ds2p.hide_all(cover, items)`,
+`ds2p.find(file)` and `ds2p.reveal(file, password, bits=(2, 3))`.
 
 ## Tests
 

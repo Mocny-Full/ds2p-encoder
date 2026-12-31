@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -122,6 +123,64 @@ class AppTest {
         act { model.reveal("abc") }
         assertEquals("meet at noon", model.revealedText)
         screenshot("reveal")
+    }
+
+    @Test
+    fun hidesSeveralSecretsTogether() {
+        compose.onNodeWithText("Hide").performClick()
+        act { model.openCover(uri("photo_plain.dng")) }
+        val hide = compose.onNode(hasText("Hide") and hasNoTab())
+        compose.onNodeWithText("Bit 1").performScrollTo().assertIsOn()
+        compose.onNode(hasText("Text") and hasSetTextAction()).performScrollTo().performTextInput("one")
+        // Bits 1 and 3 for the first secret.
+        compose.onNodeWithText("Bit 3").performScrollTo().performClick()
+        compose.onNodeWithText("Bit 3").assertIsOn()
+        compose.onNode(hasText("Password (optional)")).performScrollTo().performTextInput("abc")
+        compose.onNode(hasText("Repeat password")).performScrollTo().performTextInput("abc")
+        compose.onNodeWithText("Add another secret").performScrollTo().performClick()
+        assertEquals(listOf(setOf(1, 3)), model.queue.map { it.bits })
+        compose.onNodeWithText("Bit 1 (already used)").performScrollTo().assertIsNotEnabled()
+        hide.performScrollTo().assertIsEnabled() // the first alone
+        compose.onNode(hasText("Text") and hasSetTextAction()).performScrollTo().performTextInput("two")
+        compose.onNodeWithText("Bit 2").performScrollTo().assertIsOn()
+        compose.onNodeWithText("Add another secret").performScrollTo().assertIsNotEnabled() // no bits left
+        screenshot("hide-several")
+        hide.performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.result != null }
+        assertEquals(2, model.message!!.lines().size)
+        val file = File.createTempFile("hidden", ".dng").apply { writeBytes(model.result!!.data) }
+
+        act { model.selectTab(2) }
+        act { model.openCarrier(Uri.fromFile(file)) }
+        assertTrue(model.passwordNeeded)
+        screenshot("reveal-several")
+        act { model.reveal("abc") }
+        assertEquals("one", model.revealedText)
+        compose.onNode(hasText("Bits: 2", substring = true)).performScrollTo().performClick()
+        assertFalse(model.passwordNeeded)
+        act { model.reveal("") }
+        assertEquals("two", model.revealedText)
+
+        // Nothing fits into this file any more.
+        act { model.selectTab(1) }
+        act { model.openCover(Uri.fromFile(file)) }
+        assertEquals(emptySet<Int>(), model.freeBits)
+        compose.onNodeWithText("All three bits are used.").performScrollTo()
+        hide.assertIsNotEnabled()
+    }
+
+    @Test
+    fun removesQueuedSecrets() {
+        act { model.selectTab(1) }
+        act { model.openCover(uri("photo_plain.dng")) }
+        val file = File.createTempFile("secret", ".txt").apply { writeText("one") }
+        act { model.openSecret(Uri.fromFile(file)) }
+        compose.onNodeWithText("Add another secret").performScrollTo().performClick()
+        assertEquals(file.name, model.queue.single().item.name)
+        assertNull(model.secret)
+        compose.onNodeWithText("Remove").performScrollTo().performClick()
+        assertTrue(model.queue.isEmpty())
+        assertEquals(setOf(1, 2, 3), model.freeBits)
     }
 
     @Test

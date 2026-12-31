@@ -14,7 +14,6 @@ import androidx.lifecycle.viewModelScope
 import ds2p.core.DirectSound
 import ds2p.core.Ds2pException
 import ds2p.core.FileKind
-import ds2p.core.PasswordException
 import ds2p.core.PhotoSound
 import ds2p.core.SoundPicture
 import ds2p.core.Sounds
@@ -27,6 +26,9 @@ import kotlinx.coroutines.withContext
 
 /** A finished file that waits to be saved or shared. If it is [exact], any change by another app destroys what is in it. */
 class Result(val name: String, val data: ByteArray, val exact: Boolean = false)
+
+/** A secret that waits to be hidden together with others, on [bits] of its own. */
+class Queued(val item: Steganography.Item, val bits: Set<Int>, val size: Int)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val steganography = Steganography(::decodePicture, ::decodeSound)
@@ -62,8 +64,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Hide
     var cover by mutableStateOf<PickedFile?>(null)
         private set
+    /** The space for each number of bits. */
     var space by mutableStateOf<Map<Int, Int>>(emptyMap())
         private set
+
+    /** What the cover holds already. */
+    var held by mutableStateOf<List<Steganography.Layer>>(emptyList())
+        private set
+    var queue by mutableStateOf<List<Queued>>(emptyList())
+        private set
+    val freeBits get() = (1..3).toSet() - held.flatMap { it.bits }.toSet() - queue.flatMap { it.bits }.toSet()
     var secret by mutableStateOf<PickedFile?>(null)
         private set
     var secretSize by mutableStateOf<Int?>(null)
@@ -72,8 +82,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Reveal
     var carrier by mutableStateOf<PickedFile?>(null)
         private set
-    var passwordNeeded by mutableStateOf(false)
+    var layers by mutableStateOf<List<Steganography.Layer>>(emptyList())
         private set
+
+    /** The one of the [layers] to reveal. */
+    var layer by mutableStateOf<Steganography.Layer?>(null)
+        private set
+    val passwordNeeded get() = layer?.encrypted == true
     var revealedText by mutableStateOf<String?>(null)
         private set
 
@@ -108,9 +123,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 done(withContext(Dispatchers.Default) { work() })
-            } catch (e: PasswordException) {
-                message = if (passwordNeeded) e.message else text(R.string.password_needed)
-                passwordNeeded = true
             } catch (e: Ds2pException) {
                 message = e.message
             } catch (_: OutOfMemoryError) {
@@ -138,9 +150,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cover = null
         secret = null
         secretSize = null
+        queue = emptyList()
         carrier = null
-        passwordNeeded = false
+        layers = emptyList()
+        layer = null
         space = emptyMap()
+        held = emptyList()
     }
 
     fun receive(uri: Uri) {
@@ -202,9 +217,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openCover(uri: Uri) {
         cover = null
         space = emptyMap()
-        run({ read(uri).let { it to steganography.space(it.data) } }) { (file, found) ->
+        held = emptyList()
+        queue = emptyList() // the bits were chosen for the old cover
+        run({ read(uri).let { it to steganography.inspect(it.data) } }) { (file, found) ->
             cover = file
-            space = found
+            space = found.space
+            held = found.layers
         }
     }
 
@@ -217,27 +235,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun hide(text: String?, bits: Int?, password: String) {
+    private fun item(text: String?, bits: Set<Int>?, password: String): Steganography.Item? {
+        val data = text?.toByteArray() ?: secret?.data ?: return null
+        return Steganography.Item(data, if (text != null) "" else secret!!.name, bits, password.ifEmpty { null })
+    }
+
+    /** Keeps the current secret, which takes up [size] bytes, to be hidden together with the next one. */
+    fun enqueue(text: String?, bits: Set<Int>, password: String, size: Int) {
+        if (busy) return
+        queue += Queued(item(text, bits, password) ?: return, bits, size)
+        secret = null
+        secretSize = null
+    }
+
+    fun drop(queued: Queued) {
+        if (!busy) queue -= queued
+    }
+
+    /** Hides the queue and the current secret, which is optional if there is a queue. */
+    fun hide(text: String?, bits: Set<Int>?, password: String) {
         val into = cover ?: return
-        val file = secret
-        val data = text?.toByteArray() ?: file?.data ?: return
-        val name = if (text != null) "" else file!!.name
-        run({ steganography.hide(into.data, data, name, bits, password.ifEmpty { null }) }) {
+        val items = queue.map { it.item } + listOfNotNull(if (text == "") null else item(text, bits, password))
+        if (items.isEmpty()) return
+        run({ steganography.hide(into.data, items) }) { hidden ->
             val share = NumberFormat.getPercentInstance().apply { maximumFractionDigits = 1 }
-            message = text(R.string.hidden, size(it.used), it.bits, share.format(it.used.toDouble() / it.space))
-            finish(Result("${into.stem}-hidden${it.suffix}", it.data, exact = true))
+            message = hidden.joinToString("\n") {
+                text(R.string.hidden, size(it.used), it.bits.joinToString(), share.format(it.used.toDouble() / it.space))
+            }
+            finish(Result("${into.stem}-hidden${hidden[0].suffix}", hidden[0].data, exact = true))
         }
     }
 
     fun openCarrier(uri: Uri) {
         carrier = null
-        passwordNeeded = false
-        run({ read(uri) }) { carrier = it }
+        layers = emptyList()
+        layer = null
+        run({ read(uri).let { it to steganography.find(it.data) } }) { (file, found) ->
+            carrier = file
+            layers = found
+            layer = found.firstOrNull()
+            if (found.isEmpty()) message = text(R.string.nothing_hidden)
+        }
+    }
+
+    fun choose(found: Steganography.Layer) {
+        if (busy || found == layer) return
+        clearOutcome()
+        layer = found
     }
 
     fun reveal(password: String) {
         val file = carrier ?: return
-        run({ steganography.reveal(file.data, password.ifEmpty { null }) }) {
+        val chosen = layer
+        if (chosen?.encrypted == true && password.isEmpty()) {
+            message = text(R.string.password_needed)
+            return
+        }
+        run({ steganography.reveal(file.data, password.ifEmpty { null }, chosen?.bits) }) {
             if (it.name.isEmpty()) {
                 revealedText = String(it.data)
             } else {

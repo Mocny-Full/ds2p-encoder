@@ -43,7 +43,12 @@ checked = 0
 for path in sorted(MADE.glob("*")):
     kind, _, name = path.name.partition("-")
     data = path.read_bytes()
-    if kind == "encode":
+    if kind.startswith("expected_"):
+        continue
+    if kind == "layer":
+        bits = tuple(map(int, name.partition("-")[2]))
+        assert ds2p.reveal(data, bits=bits).data == made(f"expected_{path.name}"), path
+    elif kind == "encode":
         assert ds2p.decode(data) == original(Path(name).with_suffix(".wav")), path
         assert np.array_equal(raw_pixels(data), dng.read(data)[0]), path
     elif kind == "flac":  # the same sound as the WAV of that name

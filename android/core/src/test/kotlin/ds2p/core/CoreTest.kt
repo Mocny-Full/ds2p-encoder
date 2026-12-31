@@ -139,7 +139,7 @@ class CoreTest {
         val secret = resource("secret.wav")
         val covers = photos.map { "$it.dng" } + listOf("hidden1.png", "hidden2.png", "hidden_password.wav", "pcm16.dng", "pcm32.wav")
         for (name in covers) {
-            val cover = resource(name)
+            val cover = emptied(resource(name))
             val fits = steg.space(cover)[3]!! >= steg.neededSpace(secret, "secret.wav", encrypted = false)
             if (fits) {
                 val hidden = steg.hide(cover, secret, "secret.wav")
@@ -161,10 +161,76 @@ class CoreTest {
         }
     }
 
+    /** Hidden data is never overwritten, so files that hold some must be cleared to hide in all bits. */
+    private fun emptied(file: ByteArray): ByteArray {
+        val opened = Cover.open(file, null, null)
+        for (i in opened.low.indices) opened.low[i] = (opened.low[i].toInt() and 0xF8).toByte()
+        return opened.build(opened.low)
+    }
+
+    @Test
+    fun severalSecretsOnTheirOwnBits() {
+        val python = resource("hidden_layers.png")
+        assertEquals(listOf(setOf(1, 3), setOf(2)), steg.find(python).map { it.bits })
+        assertEquals("first", String(steg.reveal(python, on = setOf(2)).data))
+        assertArrayEquals(resource("secret.wav"), steg.reveal(python, on = setOf(1, 3)).data)
+
+        val covers = listOf(Wav.build16(noise(80_000), 2, 44100, null), resource("hidden_flac.flac"), resource("hidden1.png"), resource("hidden3.dng"))
+        val splits = listOf(
+            listOf(setOf(3), setOf(1), setOf(2)), listOf(setOf(1, 2), setOf(3)), listOf(setOf(1, 3), setOf(2)),
+            listOf(setOf(2, 3), setOf(1)), listOf(setOf(1, 2, 3)), listOf(setOf(1), setOf(3)),
+        )
+        for ((c, held) in covers.withIndex()) {
+            val cover = emptied(held)
+            assertEquals(emptyList<Steganography.Layer>(), steg.find(cover))
+            for ((s, split) in splits.withIndex()) {
+                val items = split.mapIndexed { i, bits ->
+                    Steganography.Item(noise(steg.space(cover)[bits.size]!! - 3), "$i", bits)
+                }
+                val data = steg.hide(cover, items).first().data
+                assertEquals(split.sortedBy { it.min() }, steg.find(data).map { it.bits })
+                for (item in items) {
+                    val secret = steg.reveal(data, on = item.bits)
+                    assertArrayEquals(item.secret, secret.data)
+                    assertEquals(item.name, secret.name)
+                    val name = "layer-$c$s-${item.bits!!.joinToString("")}"
+                    save(name, data)
+                    save("expected_$name", item.secret)
+                }
+                val one = items.fold(cover) { file, item -> steg.hide(file, listOf(item)).single().data }
+                assertArrayEquals(data, one)
+                if (split.sumOf { it.size } == 3) assertThrows(Ds2pException::class.java) { steg.hide(data, byteArrayOf(1)) }
+            }
+        }
+    }
+
+    @Test
+    fun usedBitsAreKept() {
+        val cover = resource("hidden1.png") // uses bit 1
+        for (bits in listOf(setOf(1), setOf(1, 2), setOf(1, 3), setOf(4), emptySet())) {
+            assertThrows(Ds2pException::class.java) { steg.hide(cover, listOf(Steganography.Item(byteArrayOf(1), bits = bits))) }
+        }
+        val more = steg.hide(cover, "more".toByteArray(), password = "p")
+        assertEquals(setOf(2), more.bits)
+        assertEquals("text \u00f3", String(steg.reveal(more.data).data))
+        assertEquals("more", String(steg.reveal(more.data, "p", setOf(2)).data))
+        val same = listOf(Steganography.Item(byteArrayOf(1), bits = setOf(2)), Steganography.Item(byteArrayOf(1), bits = setOf(2, 3)))
+        assertThrows(Ds2pException::class.java) { steg.hide(cover, same) }
+
+        // Also if the picture became a sound in between.
+        val sound = steg.hide(DirectSound.fromPicture(more.data), "sound".toByteArray()).data
+        for (file in listOf(sound, DirectSound.toPicture(sound))) {
+            assertEquals(listOf(setOf(1), setOf(2), setOf(3)), steg.find(file).map { it.bits })
+            assertEquals("sound", String(steg.reveal(file, on = setOf(3)).data))
+            assertEquals("text \u00f3", String(steg.reveal(file).data))
+        }
+    }
+
     @Test
     fun coversChangeOnlyInTheLowestBits() {
-        val before = Png.read(resource("hidden1.png"))!!
-        val after = Png.read(steg.hide(resource("hidden1.png"), noise(2000), "x", 2).data)!!
+        val cover = emptied(resource("hidden1.png"))
+        val before = Png.read(cover)!!
+        val after = Png.read(steg.hide(cover, noise(2000), "x", 2).data)!!
         val changes = before.data.indices.map { abs(before.data.u8(it) - after.data.u8(it)) to it % 4 }
         assertTrue(changes.all { (change, channel) -> change <= 3 && (channel != 3 || change == 0) })
     }
