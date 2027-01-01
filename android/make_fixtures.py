@@ -6,6 +6,7 @@ dependencies installed: python android/make_fixtures.py
 
 import io
 import sys
+from itertools import islice
 from pathlib import Path
 
 import numpy as np
@@ -64,6 +65,9 @@ save("secret.wav", tone)
 save("hidden1.png", ds2p.hide(png, b"text \xc3\xb3", bits=1).data)
 save("hidden2.png", ds2p.hide(covers.picture(size=(150, 100)), tone, "secret.wav", 2).data)
 save("hidden3.dng", ds2p.hide(photos["photo_jpeg"], tone, "secret.wav", 3).data)
+save("hidden_layers.png", ds2p.hide_all(covers.picture(size=(150, 100)), [
+    ds2p.Item(b"first", bits=(2,)), ds2p.Item(tone, "secret.wav", (1, 3)),
+])[0].data)
 save("hidden_password.wav",
      ds2p.hide(sounds.make_wav(sounds.tone(9000)), tone, "secret.wav", password="zażółć").data)
 
@@ -77,6 +81,11 @@ for subtype, channels in (("PCM_S8", 1), ("PCM_16", 2), ("PCM_24", 2), ("PCM_16"
 save("flac_picture.dng", ds2p.encode(formats.make_flac()))
 save("hidden_flac.flac", ds2p.hide(formats.make_flac(), tone, "secret.wav").data)
 save("hidden_aiff.aiff", ds2p.hide(formats.make_aiff(sounds.noise(60000), 2, 16), tone, "secret.wav", 2).data)
+
+for name, size, speed in (("fast", 700, ds2p.air.FAST), ("robust", 200, ds2p.air.ROBUST)):
+    sender = ds2p.AirSender(tone[:size], f"zdjęcie-{name}.bin", speed)
+    pieces = list(islice(sender, sender.packets + 1))[1:]  # the first is lost
+    save(f"air_{name}.wav", ds2p.sounds.build(b"".join(p.tobytes() for p in pieces), "int", 1, ds2p.air.RATE, 2))
 
 ASSETS = ROOT / "android/app/src/androidTest/assets"
 ASSETS.mkdir(parents=True, exist_ok=True)

@@ -32,20 +32,22 @@ fun Context.previewOf(file: ByteArray): ResultPreview? = try {
     null
 }
 
-private fun decodeSmall(file: ByteArray): Bitmap? {
+/** If [partial] is set, the end of the file may be missing. */
+fun decodeSmall(file: ByteArray, side: Int = PREVIEW_SIDE, partial: Boolean = false): Bitmap? {
     // Android does not know the previews that ds2p writes, and not every raw format.
-    Preview.embedded(file, PREVIEW_SIDE)?.let { return bitmap(it) }
+    Preview.embedded(file, side)?.let { return bitmap(it) }
     return try {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(file))) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / PREVIEW_SIDE))
+            if (partial) decoder.setOnPartialImageListener { true }
+            decoder.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / side))
         }
     } catch (_: IOException) {
-        Preview.raw(file, PREVIEW_SIDE)?.let(::bitmap)
+        Preview.raw(file, side)?.let(::bitmap)
     }
 }
 
-private fun bitmap(picture: Picture): Bitmap {
+fun bitmap(picture: Picture): Bitmap {
     val step = picture.channels
     val colours = IntArray(picture.width * picture.height) {
         fun part(c: Int) = picture.data[it * step + minOf(c, step - 1)].toInt() and 0xFF

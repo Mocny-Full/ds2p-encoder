@@ -10,7 +10,10 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.activity.result.contract.ActivityResultContract
+import ds2p.core.Ds2pException
 import ds2p.core.Picture
+import ds2p.core.Sounds
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.Locale
@@ -54,6 +57,25 @@ fun mimeType(name: String): String {
     val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: UNKNOWN_TYPE
 }
+
+/** Makes a small JPEG of a picture, or returns null if this is none or the JPEG would not be smaller. */
+fun shrink(file: PickedFile): PickedFile? {
+    if (Sounds.isSound(file.data)) return null
+    val bitmap = try {
+        decodeSmall(file.data, SMALL_SIDE)
+    } catch (_: Ds2pException) {
+        null
+    } ?: return null
+    val scale = SMALL_SIDE.toFloat() / maxOf(bitmap.width, bitmap.height)
+    val small = if (scale >= 1) bitmap else {
+        Bitmap.createScaledBitmap(bitmap, maxOf(1, (bitmap.width * scale).toInt()), maxOf(1, (bitmap.height * scale).toInt()), true)
+    }
+    val out = ByteArrayOutputStream()
+    small.compress(Bitmap.CompressFormat.JPEG, 70, out)
+    return PickedFile("${file.stem}-small.jpg", out.toByteArray()).takeIf { it.data.size < file.data.size }
+}
+
+private const val SMALL_SIDE = 640
 
 /** Decodes JPEG and other pictures. ImageDecoder turns them upright. */
 fun decodePicture(file: ByteArray): Picture? {

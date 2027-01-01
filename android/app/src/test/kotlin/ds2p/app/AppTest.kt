@@ -4,14 +4,18 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.content.Intent
+import android.Manifest
 import android.net.Uri
+import android.os.Looper
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -23,7 +27,11 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
+import ds2p.core.AirReceiver
+import ds2p.core.AirSender
 import ds2p.core.FileKind
+import ds2p.core.SoundPicture
+import ds2p.core.Speed
 import ds2p.core.Steganography
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -40,6 +48,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowAudioRecord
+import org.robolectric.shadows.ShadowAudioTrack
 import org.robolectric.shadows.ShadowMediaPlayer
 
 @RunWith(RobolectricTestRunner::class)
@@ -60,6 +70,12 @@ class AppTest {
         compose.runOnUiThread(action)
         compose.waitUntil(20_000) { !model.busy }
         compose.waitForIdle()
+    }
+
+    /** Background work that often returns to the main thread stands still unless this runs it. */
+    private fun waitWithLooper(condition: () -> Boolean) = compose.waitUntil(20_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        condition()
     }
 
     /** Tells the buttons from the tabs with the same title. */
@@ -122,6 +138,220 @@ class AppTest {
         act { model.reveal("abc") }
         assertEquals("meet at noon", model.revealedText)
         screenshot("reveal")
+    }
+
+    @Test
+    fun hidesSeveralSecretsTogether() {
+        compose.onNodeWithText("Hide").performClick()
+        act { model.openCover(uri("photo_plain.dng")) }
+        val hide = compose.onNode(hasText("Hide") and hasNoTab())
+        compose.onNodeWithText("Bit 1").performScrollTo().assertIsOn()
+        compose.onNode(hasText("Text") and hasSetTextAction()).performScrollTo().performTextInput("one")
+        // Bits 1 and 3 for the first secret.
+        compose.onNodeWithText("Bit 3").performScrollTo().performClick()
+        compose.onNodeWithText("Bit 3").assertIsOn()
+        compose.onNode(hasText("Password (optional)")).performScrollTo().performTextInput("abc")
+        compose.onNode(hasText("Repeat password")).performScrollTo().performTextInput("abc")
+        compose.onNodeWithText("Add another secret").performScrollTo().performClick()
+        assertEquals(listOf(setOf(1, 3)), model.queue.map { it.bits })
+        compose.onNodeWithText("Bit 1 (already used)").performScrollTo().assertIsNotEnabled()
+        hide.performScrollTo().assertIsEnabled() // the first alone
+        compose.onNode(hasText("Text") and hasSetTextAction()).performScrollTo().performTextInput("two")
+        compose.onNodeWithText("Bit 2").performScrollTo().assertIsOn()
+        compose.onNodeWithText("Add another secret").performScrollTo().assertIsNotEnabled() // no bits left
+        screenshot("hide-several")
+        hide.performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.result != null }
+        assertEquals(2, model.message!!.lines().size)
+        val file = File.createTempFile("hidden", ".dng").apply { writeBytes(model.result!!.data) }
+
+        act { model.selectTab(2) }
+        act { model.openCarrier(Uri.fromFile(file)) }
+        assertTrue(model.passwordNeeded)
+        screenshot("reveal-several")
+        act { model.reveal("abc") }
+        assertEquals("one", model.revealedText)
+        compose.onNode(hasText("Bits: 2", substring = true)).performScrollTo().performClick()
+        assertFalse(model.passwordNeeded)
+        act { model.reveal("") }
+        assertEquals("two", model.revealedText)
+
+        // Nothing fits into this file any more.
+        act { model.selectTab(1) }
+        act { model.openCover(Uri.fromFile(file)) }
+        assertEquals(emptySet<Int>(), model.freeBits)
+        compose.onNodeWithText("All three bits are used.").performScrollTo()
+        hide.assertIsNotEnabled()
+    }
+
+    @Test
+    fun removesQueuedSecrets() {
+        act { model.selectTab(1) }
+        act { model.openCover(uri("photo_plain.dng")) }
+        val file = File.createTempFile("secret", ".txt").apply { writeText("one") }
+        act { model.openSecret(Uri.fromFile(file)) }
+        compose.onNodeWithText("Add another secret").performScrollTo().performClick()
+        assertEquals(file.name, model.queue.single().item.name)
+        assertNull(model.secret)
+        compose.onNodeWithText("Remove").performScrollTo().performClick()
+        assertTrue(model.queue.isEmpty())
+        assertEquals(setOf(1, 2, 3), model.freeBits)
+    }
+
+    @Test
+    fun receivesFilesThroughTheMicrophone() {
+        val file = resource("hidden1.png").copyOf(3000)
+        val sender = AirSender(file, "../photo.png", Speed.FAST)
+        var piece = ShortArray(0)
+        var at = 0
+        var missed = 0
+        @Suppress("DEPRECATION")
+        ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
+            override fun readInShortArray(data: ShortArray, offset: Int, size: Int, blocking: Boolean): Int {
+                for (i in 0 until size) {
+                    if (at == piece.size) {
+                        piece = sender.next()
+                        if (missed++ in 3..5) piece.fill(0) // lost
+                        at = 0
+                    }
+                    data[offset + i] = piece[at++]
+                }
+                return size
+            }
+        })
+        compose.onNodeWithText("Live").performClick()
+        screenshot("live")
+        // Without the permission, Android asks; the test says no.
+        compose.runOnUiThread { model.listen() }
+        compose.waitUntil(20_000) { model.message != null }
+        assertEquals("The microphone cannot be used. Another app may be using it.", model.message)
+        assertFalse(model.listening)
+
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        compose.onNodeWithText("Listen").performScrollTo().performClick()
+        compose.waitUntil(30_000) { model.result != null }
+        assertEquals("photo.png", model.result!!.name)
+        assertArrayEquals(file, model.result!!.data)
+        compose.waitUntil(5_000) { !model.listening } // the microphone is off again
+        assertNull(model.heard)
+        screenshot("live-received")
+    }
+
+    @Test
+    fun showsPicturesWhileListening() {
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(5000, 0) }
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        // First a sound that is no file, but a picture: a bright disc.
+        var time = 0
+        var piece = ShortArray(0)
+        var at = 0
+        var left = Int.MAX_VALUE
+        val heard = ByteArrayOutputStream()
+        val sender = AirSender(resource("picture_rgb.png"), "photo.png", Speed.FAST)
+        @Suppress("DEPRECATION")
+        ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
+            override fun readInShortArray(data: ShortArray, offset: Int, size: Int, blocking: Boolean): Int {
+                Thread.sleep(5)
+                for (i in 0 until size) {
+                    data[offset + i] = if (left == Int.MAX_VALUE) {
+                        val x = time % 600 - 300
+                        val y = time++ / 600 % 400 - 200
+                        if (x * x + y * y < 150 * 150) 6000 else (-x * 5).toShort()
+                    } else if (at < piece.size) piece[at++] else if (left > 0) {
+                        left--
+                        piece = sender.next()
+                        at = 1
+                        piece[0]
+                    } else 0
+                    heard.write(data[offset + i].toInt())
+                    heard.write(data[offset + i].toInt() shr 8)
+                }
+                return size
+            }
+        })
+        act { model.selectTab(3) }
+        act { model.listen() }
+        waitWithLooper { time > 600 * 400 }
+        screenshot("live-heard")
+        assertNull(model.arriving)
+        // Then most of a real one.
+        left = sender.packets - 5
+        waitWithLooper { model.emerging != null && left == 0 }
+        screenshot("live-emerging")
+        assertNull(model.result)
+        compose.onNodeWithText("Stop").performScrollTo().performClick()
+        waitWithLooper { !model.listening && model.preview != null }
+        assertNull(model.emerging)
+
+        // The picture holds exactly what the microphone heard.
+        assertEquals("recording.dng", model.result!!.name)
+        val sound = SoundPicture.decode(model.result!!.data)
+        val expected = heard.toByteArray()
+        assertTrue(sound.size - 44 in expected.size - 8192..expected.size) // the last piece may be too late
+        assertArrayEquals(expected.copyOf(sound.size - 44), sound.copyOfRange(44, sound.size))
+        screenshot("live-recorded")
+        compose.onNodeWithText("Sound").performScrollTo().performClick()
+        waitWithLooper { model.preview is ResultPreview.Sound } // it can be played
+        assertEquals("recording.wav", model.result!!.name)
+        assertArrayEquals(sound, model.result!!.data)
+        compose.onNodeWithText("Picture").performScrollTo().performClick()
+        waitWithLooper { model.preview is ResultPreview.Image }
+        assertEquals("recording.dng", model.result!!.name)
+    }
+
+    @Test
+    fun keepsTheRecordingWhenTheAppIsLeft() {
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        var reads = 0
+        @Suppress("DEPRECATION")
+        ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
+            override fun readInShortArray(data: ShortArray, offset: Int, size: Int, blocking: Boolean): Int {
+                Thread.sleep(5)
+                for (i in 0 until size) data[offset + i] = (i * 3).toShort()
+                reads++
+                return size
+            }
+        })
+        act { model.selectTab(3) }
+        act { model.listen() }
+        waitWithLooper { reads > 5 }
+        compose.onNodeWithText("Convert").assertIsNotEnabled()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitWithLooper { model.preview != null }
+        assertFalse(model.listening)
+        assertEquals("recording.dng", model.result!!.name)
+    }
+
+    @Test
+    fun sendsFilesAsSound() {
+        val heard = ByteArrayOutputStream()
+        ShadowAudioTrack.addAudioDataListener { _, data, _ -> synchronized(heard) { heard.write(data) } }
+        act { model.selectTab(3) }
+        act { model.openOutgoing(uri("picture_jpeg.jpg")) }
+        compose.onNode(hasText("Send") and hasClickAction()).performScrollTo().performClick()
+        compose.waitUntil(20_000) { (model.sent ?: 0) > model.outgoing!!.packets + 2 }
+        screenshot("live-sending")
+        compose.onNodeWithText("Stop").performScrollTo().performClick()
+        compose.waitUntil(5_000) { model.sent == null }
+        val bytes = synchronized(heard) { heard.toByteArray() }
+        val samples = ShortArray(bytes.size / 2) { ((bytes[2 * it].toInt() and 0xFF) or (bytes[2 * it + 1].toInt() shl 8)).toShort() }
+        val got = AirReceiver().add(samples + ShortArray(20_000)).single()
+        assertEquals("picture_jpeg.jpg", got.name)
+        assertArrayEquals(resource("picture_jpeg.jpg"), got.data)
+
+        // Large pictures can be made smaller.
+        act { model.openOutgoing(uri("photo_plain.dng")) }
+        assertTrue(model.smaller!!.packets < model.outgoing!!.packets)
+        assertEquals("photo_plain-small.jpg", model.smaller!!.file.name)
+        compose.onNodeWithText("Shrink the picture first (faster, but loses detail)").performScrollTo().performClick()
+        screenshot("live-send")
+
+        // Leaving the tab stops the sound.
+        compose.onNode(hasText("Send") and hasClickAction()).performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.sent != null }
+        act { model.selectTab(0) }
+        compose.waitUntil(5_000) { model.sent == null }
     }
 
     @Test
