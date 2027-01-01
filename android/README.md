@@ -9,7 +9,7 @@ permissions, apart from the microphone for receiving files as sound. Files are i
   MP3 or M4A (saved as WAV), with an optional password. Hides up to three secrets at once, each on the lowest bits you choose (1, 2, 3 or a combination).
 - **Reveal**: get it back.
 - **Live**: record sound as a DNG picture that turns back into exactly the same sound (the last ten minutes at
-  most, or five on phones with little memory), and see it while recording. Or send any file to another phone through loudspeaker and microphone. It arrives bit for bit or not at all.
+  most, or five on phones with little memory), and see it while recording (under "Record or receive"). Or send any file to another phone through loudspeaker and microphone. It arrives bit for bit or not at all.
 
 Results can be played or looked at before saving. Files can come from the share button of
 other apps, and results can be shared with them. Results that must not change are shared as
@@ -40,7 +40,7 @@ that differ by 0.02 %.
 While it listens, the app draws the sound as it is, one sample per pixel, whether there is a file in it or not.
 If the sound repeats line by line, as a mono sound from **Convert** does, the lines get that length and the picture
 appears. This view is only for looking at; the recording that **Stop** offers is exact. Pictures in it are not: loudspeaker, room and microphone change it, and stereo sounds mix both halves.
-Of a picture that is being received as a file, the part that has arrived is shown as well.
+Once a picture starts to arrive as a file, the part that has arrived is shown instead.
 
 ## Limits
 
@@ -63,7 +63,7 @@ gradle :app:connectedDebugAndroidTest   # tests on a connected phone or emulator
 
 - `core`: the engine in plain Kotlin. It can be built and tested without the Android
   SDK: `gradle -PcoreOnly :core:test`.
-- `app`: the user interface (Jetpack Compose).
+- `app`: the user interface (Jetpack Compose): screens in `MainActivity.kt`, their building blocks in `Parts.kt`, colours and type in `Theme.kt`.
 
 The engine is a port of the Python code. When changing a file format, change both and
 run these from the repository root:
