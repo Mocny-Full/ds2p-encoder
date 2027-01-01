@@ -9,10 +9,13 @@ import android.net.Uri
 import android.os.Looper
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasClickAction
@@ -117,7 +120,7 @@ class AppTest {
     fun hidesAndRevealsTextWithPassword() {
         compose.onNodeWithText("Hide").performClick()
         act { model.openCover(uri("photo_plain.dng")) }
-        compose.onNode(hasText("Text") and hasSetTextAction()).performScrollTo().performTextInput("meet at noon")
+        compose.onNode(hasText("Your message") and hasSetTextAction()).performScrollTo().performTextInput("meet at noon")
         compose.onNode(hasText("Password (optional)")).performScrollTo().performTextInput("abc")
         compose.onNode(hasText("Hide") and hasNoTab()).assertIsNotEnabled()
         compose.onNode(hasText("Repeat password")).performScrollTo().performTextInput("abc")
@@ -146,7 +149,7 @@ class AppTest {
         act { model.openCover(uri("photo_plain.dng")) }
         val hide = compose.onNode(hasText("Hide") and hasNoTab())
         compose.onNodeWithText("Bit 1").performScrollTo().assertIsOn()
-        compose.onNode(hasText("Text") and hasSetTextAction()).performScrollTo().performTextInput("one")
+        compose.onNode(hasText("Your message") and hasSetTextAction()).performScrollTo().performTextInput("one")
         // Bits 1 and 3 for the first secret.
         compose.onNodeWithText("Bit 3").performScrollTo().performClick()
         compose.onNodeWithText("Bit 3").assertIsOn()
@@ -154,11 +157,11 @@ class AppTest {
         compose.onNode(hasText("Repeat password")).performScrollTo().performTextInput("abc")
         compose.onNodeWithText("Add another secret").performScrollTo().performClick()
         assertEquals(listOf(setOf(1, 3)), model.queue.map { it.bits })
-        compose.onNodeWithText("Bit 1 (already used)").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Bit 1").performScrollTo().assertIsNotEnabled()
         hide.performScrollTo().assertIsEnabled() // the first alone
-        compose.onNode(hasText("Text") and hasSetTextAction()).performScrollTo().performTextInput("two")
+        compose.onNode(hasText("Your message") and hasSetTextAction()).performScrollTo().performTextInput("two")
         compose.onNodeWithText("Bit 2").performScrollTo().assertIsOn()
-        compose.onNodeWithText("Add another secret").performScrollTo().assertIsNotEnabled() // no bits left
+        compose.onNodeWithText("Add another secret").assertDoesNotExist() // no bits left
         screenshot("hide-several")
         hide.performScrollTo().performClick()
         compose.waitUntil(20_000) { model.result != null }
@@ -171,7 +174,7 @@ class AppTest {
         screenshot("reveal-several")
         act { model.reveal("abc") }
         assertEquals("one", model.revealedText)
-        compose.onNode(hasText("Bits: 2", substring = true)).performScrollTo().performClick()
+        compose.onNode(hasText("Bits 2")).performScrollTo().performClick()
         assertFalse(model.passwordNeeded)
         act { model.reveal("") }
         assertEquals("two", model.revealedText)
@@ -193,7 +196,7 @@ class AppTest {
         compose.onNodeWithText("Add another secret").performScrollTo().performClick()
         assertEquals(file.name, model.queue.single().item.name)
         assertNull(model.secret)
-        compose.onNodeWithText("Remove").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Remove").performScrollTo().performClick()
         assertTrue(model.queue.isEmpty())
         assertEquals(setOf(1, 2, 3), model.freeBits)
     }
@@ -344,7 +347,7 @@ class AppTest {
         act { model.openOutgoing(uri("photo_plain.dng")) }
         assertTrue(model.smaller!!.packets < model.outgoing!!.packets)
         assertEquals("photo_plain-small.jpg", model.smaller!!.file.name)
-        compose.onNodeWithText("Shrink the picture first (faster, but loses detail)").performScrollTo().performClick()
+        compose.onNodeWithText("Shrink the picture").performScrollTo().performClick()
         screenshot("live-send")
 
         // Leaving the tab stops the sound.
@@ -367,7 +370,8 @@ class AppTest {
         assertTrue(model.result!!.name.endsWith(".flac"))
 
         act { model.openSource(uri("photo_jpeg.dng")) }
-        compose.onNodeWithText("Save as FLAC", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("Options").performScrollTo().performClick()
+        compose.onNodeWithText("FLAC").performScrollTo().performClick()
         compose.onNodeWithText("Make sound").performScrollTo().performClick()
         compose.waitUntil(20_000) { model.result != null }
         assertEquals("photo_jpeg.flac", model.result!!.name)
@@ -395,9 +399,9 @@ class AppTest {
         compose.waitUntil(20_000) { model.preview != null }
         val player = (model.preview as ResultPreview.Sound).player
         assertEquals(5000, player.duration)
-        compose.onNodeWithText("Play").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Play").performScrollTo().performClick()
         assertTrue(player.playing)
-        compose.onNodeWithText("Pause").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pause").assertIsDisplayed()
         screenshot("preview-sound")
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED) // in the background
         assertFalse(player.playing)
@@ -512,8 +516,8 @@ class AppTest {
     @Test
     fun rebuildsPicturesFromTheirSound() {
         act { model.openSource(uri("picture_jpeg.jpg")) }
-        compose.onNodeWithText("The sound is the picture", substring = true).performScrollTo().performClick()
-        compose.onNodeWithText("Keep a copy", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("From the sound itself").performScrollTo().performClick()
+        compose.onNodeWithText("From a copy inside the sound").assertIsNotSelected()
         screenshot("direct")
         compose.onNodeWithText("Make sound").performScrollTo().performClick()
         compose.waitUntil(20_000) { model.result != null }
@@ -543,8 +547,8 @@ class AppTest {
 
         act { model.selectTab(0) }
         act { model.openSource(uri("photo_jpeg.dng")) }
-        compose.onNodeWithText("The sound is the picture", substring = true).assertDoesNotExist() // not for DNG
-        compose.onNodeWithText("Keep a copy", substring = true).assertExists()
+        compose.onNodeWithText("From the sound itself").assertDoesNotExist() // not for DNG
+        compose.onNodeWithText("From a copy inside the sound").assertIsSelected()
     }
 
     @Test
@@ -557,6 +561,24 @@ class AppTest {
         act { model.openCover(Uri.fromFile(File("build.gradle.kts").absoluteFile)) }
         assertEquals("this is not a supported sound or picture", model.message)
         assertNull(model.cover)
+    }
+
+    @Test
+    fun startsEveryTabWithItsFile() {
+        for ((index, title) in listOf("Choose a sound or photo", "Choose a sound or photo", "Choose a file").withIndex()) {
+            act { model.selectTab(index) }
+            compose.onNodeWithText(title).assertIsDisplayed().assertHasClickAction()
+            screenshot("empty-$index")
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun hasDarkColors() {
+        act { model.openSource(uri("flac_PCM_16_2.flac")) }
+        compose.onNodeWithText("Make picture").performScrollTo().performClick()
+        compose.waitUntil(20_000) { model.preview != null }
+        screenshot("dark")
     }
 
     @Test
